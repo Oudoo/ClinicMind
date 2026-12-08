@@ -100,7 +100,7 @@ export async function PatientFinanceCard({ tenantId, role, patientId, canWrite }
       credit={position ? position.credit : null}
       account={position ? { billed: position.billed, received: position.received, balance: position.balance, claimed: position.claimed } : null}
       discountLimit={discountLimit}
-      treatments={treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount }))}
+      treatments={treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount, courseSessions: t.courseSessions }))}
       priceItems={prices ? toPriceOptions(prices.items) : []}
       doctors={doctors}
       canRecordProcedure={canRecordProcedure}

@@ -74,7 +74,8 @@ export const OBJECTION_LABELS: Record<ObjectionTagKey, string> = {
 export const CAMPAIGN_PLATFORMS = ["META", "GOOGLE", "TIKTOK", "OTHER"] as const;
 export type CampaignPlatformKey = (typeof CAMPAIGN_PLATFORMS)[number];
 
-export const CHANNELS = ["WHATSAPP", "VOICE", "SMS", "WEB_CHAT", "IN_PERSON"] as const;
+/** Contact channels (Prisma's ChannelType); MESSENGER and INSTAGRAM are Meta's direct messages, answered through the clinic's Meta app. */
+export const CHANNELS = ["WHATSAPP", "VOICE", "SMS", "WEB_CHAT", "IN_PERSON", "MESSENGER", "INSTAGRAM"] as const;
 export type ChannelKey = (typeof CHANNELS)[number];
 
 export const CHANNEL_LABELS: Record<ChannelKey, string> = {
@@ -83,6 +84,8 @@ export const CHANNEL_LABELS: Record<ChannelKey, string> = {
   SMS: "SMS",
   WEB_CHAT: "Web chat",
   IN_PERSON: "In person",
+  MESSENGER: "Messenger",
+  INSTAGRAM: "Instagram",
 };
 
 export const LEAD_SORTS = ["newest", "lastContact", "oldest"] as const;
@@ -131,11 +134,13 @@ export function sourceToChannel(source: LeadSourceKey): ChannelKey {
   }
 }
 
-/** The lead source an unknown inbound contact on `channel` is recorded with. */
+/** The lead source an unknown inbound contact on `channel` is recorded with (Messenger has no source of its own: OTHER). */
 export function channelToSource(channel: ChannelKey): LeadSourceKey {
   switch (channel) {
     case "WHATSAPP":
       return "CLICK_TO_WHATSAPP_AD";
+    case "INSTAGRAM":
+      return "INSTAGRAM_ORGANIC";
     case "WEB_CHAT":
       return "WEBSITE";
     case "VOICE":

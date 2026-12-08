@@ -720,9 +720,8 @@ export function DiscardButton({
     <>
       <Button
         type="button"
-        variant="ghost"
+        variant="danger-outline"
         size="sm"
-        className="text-danger hover:bg-danger/10"
         onClick={() => setOpen(true)}
         disabled={disabled || busy}
       >

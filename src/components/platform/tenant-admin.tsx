@@ -140,7 +140,7 @@ export function BrandingForm({
           </div>
         </Field>
         <Field label="Logo URL" htmlFor="br-logo" hint={issues.logoUrl ?? "https · square works best"}>
-          <Input id="br-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.svg" />
+          <Input id="br-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.png" />
         </Field>
       </div>
       <Button type="submit" size="sm" disabled={busy}>

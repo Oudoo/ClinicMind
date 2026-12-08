@@ -15,7 +15,7 @@ export const FRONT_DESK: GuideArticle[] = [
       { text: "Open Appointments and click New appointment.", href: "/dashboard/appointments" },
       { text: "In Patient, search by name or phone and pick the patient." },
       { text: "Choose the Doctor and the Kind (Consultation, Follow-up, Procedure or Check-up)." },
-      { text: "Set the Date, Start and Duration, and a Room if you use them. Or open Free slots for this doctor and click a free time." },
+      { text: "Set the Date, Start and Duration. Or open Free slots for this doctor and click a free time." },
       { text: "Add a Reason or Notes if you want, then click Book appointment." },
     ],
     notes: [
@@ -72,7 +72,7 @@ export const FRONT_DESK: GuideArticle[] = [
     steps: [
       { text: "In Appointments, open the … menu on the booking and choose Reschedule.", href: "/dashboard/appointments" },
       { text: "Change Starts and Ends, or click a time under Free slots." },
-      { text: "Change the Doctor or Room if needed." },
+      { text: "Change the Doctor if needed." },
       { text: "Keep or untick Ask the patient to confirm the new time on WhatsApp, then click Reschedule." },
     ],
     notes: [

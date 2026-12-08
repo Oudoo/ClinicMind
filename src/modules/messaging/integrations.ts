@@ -5,14 +5,17 @@ import { audit } from "@/lib/audit";
 import { requireTenantPatient } from "@/lib/tenant-scope";
 import { zText } from "@/lib/validation";
 import type { IntegrationStatusDTO } from "./dto";
-import { PROVIDERS, configOf, generateWebhookSecret, isProvider, type IntegrationConfig } from "./provider";
+import { PROVIDERS, configOf, generateWebhookSecret, isProvider, storePageAccessToken, type IntegrationConfig } from "./provider";
 import { sendPatientMessage } from "./outbound";
 import { outboundUrlProblem } from "./url-guard";
 
 /**
- * The tenant's messaging connection (one ChannelIntegration row for WHATSAPP):
- * which provider delivers outbound messages, the inbound webhook URL and its
- * secret, and a test send. Settings-page territory, owner only.
+ * The tenant's messaging connection (one ChannelIntegration row for WHATSAPP,
+ * which also carries the Facebook Page and Instagram account that Messenger
+ * and Instagram DMs use: one Meta app): which provider delivers outbound
+ * messages, the inbound webhook URL and its secret, and a test send.
+ * Settings-page territory, owner only. The Page access token is write-only:
+ * stored encrypted, reported as set / not set with a four-character hint.
  */
 export interface Actor {
   id?: string | null;
@@ -21,10 +24,21 @@ export interface Actor {
 }
 
 const blankToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+const blankToNull = (v: unknown) => (typeof v === "string" && v.trim() === "" ? null : v);
+const zMetaObjectId = z.string().trim().regex(/^[0-9]{6,32}$/, "Digits only");
+/** An optional Meta setting: blank or null clears it, absent keeps what is stored. */
+const clearable = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(blankToNull, schema.nullable().optional());
 
 export const IntegrationInput = z.object({
   provider: z.enum(PROVIDERS),
-  phoneNumberId: z.preprocess(blankToUndefined, z.string().trim().regex(/^[0-9]{6,32}$/, "Digits only").optional()),
+  phoneNumberId: z.preprocess(blankToUndefined, zMetaObjectId.optional()),
+  pageId: clearable(zMetaObjectId),
+  instagramAccountId: clearable(zMetaObjectId),
+  /** Write-only: a value replaces the stored token, blank keeps it, null removes it. */
+  pageAccessToken: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(20, "That is too short for a Page access token").max(1000).regex(/^\S+$/, "Paste the token without spaces").nullable().optional(),
+  ),
   outboundUrl: z.preprocess(
     blankToUndefined,
     z
@@ -68,6 +82,10 @@ export async function getIntegrationStatus(tenantId: string, tenantSlug: string,
     provider: row && isProvider(row.provider) ? row.provider : "manual",
     enabled: row?.enabled ?? false,
     phoneNumberId: config.phoneNumberId ?? null,
+    pageId: config.pageId ?? null,
+    pageAccessTokenSet: Boolean(config.pageAccessTokenEncrypted),
+    pageAccessTokenHint: config.pageAccessTokenEncrypted && config.pageAccessTokenHint && !opts.redact ? `…${config.pageAccessTokenHint}` : null,
+    instagramAccountId: config.instagramAccountId ?? null,
     outboundUrl: config.outboundUrl ? (opts.redact ? redactUrl(config.outboundUrl) : config.outboundUrl) : null,
     secretPrefix: row?.secretPrefix ?? null,
     hasSecret: Boolean(row?.secretHash),
@@ -82,15 +100,40 @@ export async function getIntegrationStatus(tenantId: string, tenantSlug: string,
   };
 }
 
+/** The connection's settings as the audit log records them: ids and URLs, never a token or secret. */
+function auditableConfig(config: IntegrationConfig) {
+  return {
+    phoneNumberId: config.phoneNumberId ?? null,
+    pageId: config.pageId ?? null,
+    instagramAccountId: config.instagramAccountId ?? null,
+    pageAccessTokenSet: Boolean(config.pageAccessTokenEncrypted),
+    outboundUrl: config.outboundUrl ?? null,
+  };
+}
+
 /** Set the provider and its config; `enabled` defaults to on when the provider has what it needs. */
 export async function updateIntegration(tenantId: string, tenantSlug: string, rawInput: unknown, actor: Actor = {}): Promise<IntegrationStatusDTO> {
   const input = IntegrationInput.parse(rawInput);
   const existing = await db.channelIntegration.findUnique({ where: { tenantId_channel: { tenantId, channel: "WHATSAPP" } } });
   const current = configOf(existing?.config);
-  const next: IntegrationConfig = { ...current };
+  let next: IntegrationConfig = { ...current };
   if (input.provider === "whatsapp_cloud") {
     if (input.phoneNumberId) next.phoneNumberId = input.phoneNumberId;
     if (!next.phoneNumberId) throw new z.ZodError([{ code: "custom", path: ["phoneNumberId"], message: "A phone number id is required", input: undefined }]);
+    // Messenger and Instagram ride on the same Meta app: optional, cleared with null or blank.
+    if (input.pageId !== undefined) {
+      if (input.pageId) next.pageId = input.pageId;
+      else delete next.pageId;
+    }
+    if (input.instagramAccountId !== undefined) {
+      if (input.instagramAccountId) next.instagramAccountId = input.instagramAccountId;
+      else delete next.instagramAccountId;
+    }
+    if (input.pageAccessToken) next = storePageAccessToken(next, input.pageAccessToken);
+    else if (input.pageAccessToken === null) {
+      delete next.pageAccessTokenEncrypted;
+      delete next.pageAccessTokenHint;
+    }
   }
   if (input.provider === "inbox_webhook") {
     if (input.outboundUrl) next.outboundUrl = input.outboundUrl;
@@ -110,8 +153,8 @@ export async function updateIntegration(tenantId: string, tenantSlug: string, ra
     action: "messaging.integration.update",
     entity: "ChannelIntegration",
     entityId: row.id,
-    before: existing ? { provider: existing.provider, enabled: existing.enabled, phoneNumberId: current.phoneNumberId ?? null, outboundUrl: current.outboundUrl ?? null } : null,
-    after: { provider: row.provider, enabled: row.enabled, phoneNumberId: next.phoneNumberId ?? null, outboundUrl: next.outboundUrl ?? null },
+    before: existing ? { provider: existing.provider, enabled: existing.enabled, ...auditableConfig(current) } : null,
+    after: { provider: row.provider, enabled: row.enabled, ...auditableConfig(next) },
   });
   return getIntegrationStatus(tenantId, tenantSlug);
 }

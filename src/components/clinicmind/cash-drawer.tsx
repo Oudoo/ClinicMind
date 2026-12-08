@@ -76,7 +76,7 @@ export function OpenShiftForm({ clinics }: { clinics: { id: string; name: string
           </Field>
         </div>
       ) : null}
-      <Button type="submit" disabled={busy} className="h-10">
+      <Button type="submit" variant="success" disabled={busy} className="h-10">
         <LogIn className="h-4 w-4" aria-hidden="true" />
         {busy ? "Opening…" : "Open my shift"}
       </Button>

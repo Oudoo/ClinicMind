@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles, Banknote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, Field } from "@/components/ui/field";
 import { Select, Textarea } from "@/components/ui/input";
@@ -21,6 +21,7 @@ import {
   type PatientOption,
 } from "@/modules/consultations/types";
 import { PatientPicker } from "./consultation-patient-picker";
+import { RecordPaymentDialog } from "./payment-record-dialog";
 import { DictationControl } from "./dictation";
 import { ConsultationReview, DiscardButton, ExtractionChips } from "./consultation-review";
 import { ConsultationStatusBadge } from "./consultation-list";
@@ -33,6 +34,10 @@ export interface ConsultationPanelProps {
   canSign: boolean;
   /** The evidence panel beside the review. */
   canAskEvidence?: boolean;
+  /** May take a payment for the visit here (payments:write). */
+  canPay?: boolean;
+  /** The clinic clock, for the payment's date. */
+  timezone?: string;
   userId: string | null;
   /** The list should refresh (a draft was created, signed or discarded). */
   onChanged: () => void;
@@ -52,11 +57,14 @@ export interface ConsultationPanelProps {
  * through the clinic's speech-to-text provider; the audio itself is not kept.
  */
 export function ConsultationPanel(props: ConsultationPanelProps) {
-  const { consultation, canSign, canAskEvidence, userId, onChanged, onClosed, onNew } = props;
+  const { consultation, canSign, canAskEvidence, canPay = false, timezone = "Africa/Cairo", userId, onChanged, onClosed, onNew } = props;
 
   if (consultation) {
+    const pay = canPay ? <VisitPaymentBar patient={consultation.patient} appointmentId={null} timezone={timezone} /> : null;
     if (consultation.status === "PENDING_REVIEW" && canSign) {
       return (
+        <>
+        {pay}
         <ConsultationReview
           consultationId={consultation.id}
           patient={consultation.patient}
@@ -71,15 +79,19 @@ export function ConsultationPanel(props: ConsultationPanelProps) {
           onClosed={onClosed}
           onNew={onNew}
         />
+        </>
       );
     }
     const isAuthor = Boolean(userId) && consultation.doctor?.id === userId;
     return (
-      <ConsultationReadOnly
-        consultation={consultation}
-        canDiscard={consultation.status === "PENDING_REVIEW" && isAuthor}
-        onClosed={onClosed}
-      />
+      <>
+        {pay}
+        <ConsultationReadOnly
+          consultation={consultation}
+          canDiscard={consultation.status === "PENDING_REVIEW" && isAuthor}
+          onClosed={onClosed}
+        />
+      </>
     );
   }
 
@@ -88,7 +100,37 @@ export function ConsultationPanel(props: ConsultationPanelProps) {
 
 // ── Capture ──────────────────────────────────────────────────────────────────
 
-function CaptureForm({ presetPatient, canSign, canAskEvidence, userId, onChanged, onClosed, onNew, onOpen }: ConsultationPanelProps) {
+/**
+ * "Take a payment for this visit": the consultation fee or anything the patient pays while they
+ * are here, recorded against the visit (and its branch) without leaving the consultation.
+ */
+function VisitPaymentBar({ patient, appointmentId, timezone }: { patient: { id: string; fullName: string }; appointmentId: string | null; timezone: string }) {
+  const [open, setOpen] = useState(false);
+  const { toast } = useToast();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm">
+      <span className="text-muted-foreground">Money for this visit is taken here, against the visit.</span>
+      <Button type="button" variant="success-outline" size="sm" onClick={() => setOpen(true)}>
+        <Banknote />
+        Record payment
+      </Button>
+      {open ? (
+        <RecordPaymentDialog
+          timezone={timezone}
+          patient={{ id: patient.id, fullName: patient.fullName }}
+          defaults={appointmentId ? { appointmentId } : {}}
+          onOpenChange={(o) => !o && setOpen(false)}
+          onDone={() => {
+            setOpen(false);
+            toast({ title: `Payment recorded · ${patient.fullName}`, tone: "success" });
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CaptureForm({ presetPatient, canSign, canAskEvidence, canPay = false, timezone = "Africa/Cairo", userId, onChanged, onClosed, onNew, onOpen }: ConsultationPanelProps) {
   const { toast } = useToast();
   const [patient, setPatient] = useState<PatientOption | null>(presetPatient);
   const [appointment, setAppointment] = useState<AppointmentOption | null>(null);
@@ -147,6 +189,8 @@ function CaptureForm({ presetPatient, canSign, canAskEvidence, userId, onChanged
 
   if (extracted) {
     return (
+      <>
+      {canPay ? <VisitPaymentBar patient={extracted.patient} appointmentId={extracted.appointment?.id ?? null} timezone={timezone} /> : null}
       <ConsultationReview
         consultationId={extracted.result.consultationId}
         patient={extracted.patient}
@@ -161,6 +205,7 @@ function CaptureForm({ presetPatient, canSign, canAskEvidence, userId, onChanged
         onClosed={onClosed}
         onNew={onNew}
       />
+      </>
     );
   }
 

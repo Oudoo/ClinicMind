@@ -93,7 +93,8 @@ function LeadCard({
         </Link>
         <OwnerChip owner={lead.owner} />
       </div>
-      <p className="mt-0.5 truncate text-xs text-muted-foreground" title={interests || undefined}>
+      {/* A lead is one service's enquiry: the service reads before the source. */}
+      <p className="mt-0.5 truncate text-xs font-medium" title={interests || undefined}>
         {interests || "No treatment named yet"}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1">

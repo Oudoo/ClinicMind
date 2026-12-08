@@ -50,7 +50,7 @@ const LIB: GuideArticle[] = [
   {
     id: "close-cash-drawer",
     title: "Close the cash drawer",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I close the drawer at the end of the day?", "قفل الخزنة"],
     keywords: ["till", "cash up"],
     start: { href: "/dashboard/finance/cash", label: "Cash drawer" },
@@ -60,7 +60,7 @@ const LIB: GuideArticle[] = [
   {
     id: "invite-staff",
     title: "Invite a staff member",
-    area: "Clinic",
+    area: "Settings",
     asks: ["add a new user", "invite a doctor"],
     start: { href: "/dashboard/settings?tab=team", label: "Settings → Team" },
     steps: [{ text: "Open Settings, then Team." }, { text: "Fill in Invite a member and send." }],

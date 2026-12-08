@@ -203,7 +203,7 @@ export function NewTenantDialog({ rootDomain, scheme }: { rootDomain: string; sc
                 </div>
               </Field>
               <Field label="Logo URL" htmlFor="nt-logo" hint={issues["branding.logoUrl"] ?? "Optional · https"}>
-                <Input id="nt-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.svg" />
+                <Input id="nt-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://…/logo.png" />
               </Field>
             </div>
 

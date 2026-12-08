@@ -140,5 +140,5 @@ function withSecurityHeaders(res: NextResponse, pathname: string, embedFrameAnce
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|embed.js|logo.svg|icon.svg).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|embed.js|logo.png|logo-mark.png|icon.png|apple-icon.png).*)"],
 };

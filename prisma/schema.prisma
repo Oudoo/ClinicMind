@@ -71,6 +71,8 @@ enum ChannelType {
   SMS
   WEB_CHAT
   IN_PERSON
+  MESSENGER
+  INSTAGRAM
 }
 
 enum ConversationDirection {
@@ -1082,6 +1084,8 @@ model Treatment {
   priceFrom       Int?
   priceTo         Int?
   depositAmount   Int?
+  /// How many sessions (procedures) a course of this service usually takes; the default stages of a procedure recorded without a package.
+  courseSessions  Int?
   active          Boolean  @default(true)
   sortOrder       Int      @default(0)
   createdAt       DateTime @default(now())

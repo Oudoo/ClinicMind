@@ -9,7 +9,7 @@ import { STATUS_LABEL } from "@/modules/appointments/transitions";
 import { useFreeSlots } from "./appointment-shared";
 
 /**
- * The day's free-slot grid for the chosen doctor (and room): free starts are
+ * The day's free-slot grid for the chosen doctor: free starts are
  * buttons, taken slots are greyed out with the patient's initials, past slots
  * are dimmed. Picking a cell hands the start instant back to the form.
  */
@@ -118,7 +118,7 @@ function SlotButton({
     ? cell.takenBy
         .map(
           (t) =>
-            `Taken · ${t.patientName} · ${formatTimeInTz(new Date(t.startsAt), timezone)}–${formatTimeInTz(new Date(t.endsAt), timezone)}${t.room ? ` · ${t.room}` : ""} · ${STATUS_LABEL[t.status]}`,
+            `Taken · ${t.patientName} · ${formatTimeInTz(new Date(t.startsAt), timezone)}–${formatTimeInTz(new Date(t.endsAt), timezone)} · ${STATUS_LABEL[t.status]}`,
         )
         .join("\n")
     : cell.past

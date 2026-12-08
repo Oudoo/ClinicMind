@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarPlus, Check, Pencil, RotateCcw, UserCheck, XCircle } from "lucide-react";
+import { CalendarPlus, Check, Pencil, RotateCcw, Sparkles, UserCheck, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Alert, Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/http";
 import { cn } from "@/lib/utils";
@@ -46,7 +50,7 @@ export function LeadHeaderActions({
   canBook: boolean;
 }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<null | "edit" | "book" | "convert" | "lost" | "reopen">(null);
+  const [dialog, setDialog] = useState<null | "edit" | "book" | "convert" | "lost" | "reopen" | "enquiry">(null);
   const close = (open: boolean) => !open && setDialog(null);
   const done = () => {
     setDialog(null);
@@ -93,12 +97,20 @@ export function LeadHeaderActions({
           Reopen
         </Button>
       ) : null}
+      {/* A lead is one service's story: the same person asking about another service starts a new lead. */}
+      {canWrite && (lost || lead.stage === "WON") ? (
+        <Button variant="outline" size="sm" onClick={() => setDialog("enquiry")}>
+          <Sparkles className="h-4 w-4" />
+          New enquiry for another service
+        </Button>
+      ) : null}
 
       {dialog === "edit" ? <LeadFormDialog mode="edit" leadId={lead.id} initial={form} options={options} onOpenChange={close} onDone={done} /> : null}
       {dialog === "book" ? <LeadBookDialog lead={lead} doctors={doctors} timezone={timezone} defaultReason={defaultReason} onOpenChange={close} onDone={done} /> : null}
       {dialog === "convert" ? <LeadConvertDialog lead={lead} onOpenChange={close} onDone={done} /> : null}
       {dialog === "lost" ? <LostDialog lead={lead} onOpenChange={close} onDone={done} /> : null}
       {dialog === "reopen" ? <ReopenDialog lead={lead} onOpenChange={close} onDone={done} /> : null}
+      {dialog === "enquiry" ? <NewEnquiryDialog lead={lead} treatments={options.treatments} onOpenChange={close} /> : null}
     </div>
   );
 }
@@ -169,5 +181,76 @@ export function LeadStageStepper({ lead, lostAtStage, canWrite }: { lead: { id: 
         );
       })}
     </ol>
+  );
+}
+
+/**
+ * The same person, a new enquiry for another service. The lead it starts from stays as it ended
+ * (won or lost); a fresh lead opens at NEW for the chosen service, with the same contact details.
+ */
+function NewEnquiryDialog({
+  lead,
+  treatments,
+  onOpenChange,
+}: {
+  lead: LeadActionTarget;
+  treatments: LeadFormOptions["treatments"];
+  onOpenChange: (open: boolean) => void;
+}) {
+  const id = useId();
+  const router = useRouter();
+  const { toast } = useToast();
+  const [interest, setInterest] = useState(treatments[0]?.key ?? "");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !interest) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { lead: created } = await apiFetch<{ lead: { id: string } }>(`/api/leads/${lead.id}/new-enquiry`, { method: "POST", body: { interest, notes: notes.trim() || undefined } });
+      toast({ title: `New enquiry opened for ${lead.fullName}`, description: "This lead stays as it ended; the new one starts at New.", tone: "success" });
+      onOpenChange(false);
+      router.push(`/dashboard/leads/${created.id}`);
+    } catch (err) {
+      setError(crmErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent title="New enquiry for another service" description={`${lead.fullName} is asking about something else. A new lead starts at "New" for it; this one stays as it is.`}>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          {error ? <Alert tone="danger">{error}</Alert> : null}
+          <Field label="Service" htmlFor={`${id}-service`}>
+            <Select id={`${id}-service`} value={interest} onChange={(e) => setInterest(e.target.value)} autoFocus>
+              {treatments.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Note" htmlFor={`${id}-notes`} hint="Optional: what they asked for">
+            <Textarea id={`${id}-notes`} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={4000} className="min-h-[4.5rem]" />
+          </Field>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={busy || !interest}>
+              {busy ? "Opening…" : "Open the new enquiry"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

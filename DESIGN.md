@@ -148,10 +148,15 @@ Labels are sentence case. No capitals for emphasis, no letter-spacing on labels,
 
 - **Shell.** A 240px rail on wide screens and a drawer below `lg`; a 56px top bar with the
   patient search, notifications, the theme switch and the account. The rail scrolls on its own.
-- **Navigation.** Three pages are always in view: Overview, Appointments, Patients. Everything
-  else is in five groups (Front desk, Clinical, Billing, Accounts, Clinic) whose order and
-  starting state follow the role (`navPlan` in `src/components/dashboard/shell.tsx`). A new page
-  goes into the group of the work it belongs to, never into the top three.
+- **Navigation.** Four pages are always in view: Overview, Appointments, Patients, Reports.
+  Everything else is in three groups (Front desk, Clinical, Money) whose order and starting
+  state follow the role (`navPlan` in `src/components/dashboard/shell.tsx`). Settings and "How
+  do I…" are in the top bar, beside the notifications. A new page goes into the group of the
+  work it belongs to, never into the top four. Settings is one page per section (`?tab=`):
+  branding, domain, team, services, packages (the price list), pay rules, notifications,
+  messaging, reminders, discounts, embed, audit log.
+- **The assistant** is a round button at the bottom left of every screen, for clinicians: a
+  panel with Chat (the clinic's records) and Evidence (the literature and the library).
 - **A page** is a title, then its content in order of urgency: what to do now, the list being
   worked, supporting figures, charts last. `space-y-4` inside a block, `space-y-8` between blocks.
 - **Lists are rows.** One surface, rows divided by rules, 12px of vertical padding, the action at
@@ -192,11 +197,16 @@ a card or row.
   `src/lib/utils.ts`.
 - **Appointment status** (`AppointmentStatusBadge`): every status has its own word, mark and
   tone, listed in `STATUS_STYLE`. Use `plain` in a narrow place (a day's column of the week).
+  A booking is a time with a doctor; rooms are not shown or asked for anywhere.
 - **Next step**: where bookings are listed for someone who may change them, the usual next move
   (confirm, check in, start, complete: `NEXT_STATUS`) is one outlined button on the row; every
   other move is in the row's menu. Moves that record something clinical or financial ask first.
-- **Buttons**: one primary button to a page. Row and toolbar actions are outlined; quiet links
-  are ghost buttons.
+- **Buttons** are colour-coded by what they do, the same way on every screen, so a hand knows
+  them before the eye reads them: `primary` (the accent) creates, books, saves, sends and signs;
+  `success` (green) takes money and moves a visit on (check in, complete, record payment);
+  `danger` (red) takes something back or removes it (cancel, no-show, void, refund, discard);
+  `outline` and `ghost` are the rest. Each has a quieter `*-outline` form for rows and toolbars.
+  One solid button to a view.
 - **Select**: carries a chevron (`.select-caret`). A filter applies when it is chosen; it has no
   "Apply" button (`FilterForm`).
 - **Empty state**: what is missing and what to do about it. A dashed box on the page; inside a

@@ -135,7 +135,8 @@ export function RecordProcedureDialog({
   const net = Math.max(0, (Number.isFinite(toInt(shownPrice)) ? toInt(shownPrice) : 0) - (Number.isFinite(toInt(discount)) ? toInt(discount) : 0));
   // Nothing to pay once a price is set (or chosen): the reason is required.
   const free = net === 0 && shownPrice.trim() !== "" && (!usesList || item !== null);
-  const stages = usesList && item ? stagesFor(item, qty) : 1;
+  // A package says its sessions; otherwise the service says how many a course usually takes.
+  const stages = usesList && item ? stagesFor(item, qty) : (treatment?.courseSessions ?? 1);
 
   async function submit(e: FormEvent) {
     e.preventDefault();

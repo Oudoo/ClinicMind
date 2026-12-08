@@ -12,6 +12,7 @@ import { apiFetch } from "@/lib/http";
 import { dateKeyInTz } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { OBJECTION_LABELS, OBJECTION_TAGS, channelToSource, waMeLink, type ObjectionTagKey } from "@/modules/crm/shared";
+import { META_DM_LABELS, isMetaDmChannel } from "@/modules/messaging/channels";
 import {
   CONVERSATION_STATUSES,
   CONVERSATION_STATUS_LABELS,
@@ -124,6 +125,7 @@ export function ConversationThread({
                   Lead: {conversation.lead.fullName} <StageBadge stage={conversation.lead.stage} />
                 </Link>
               ) : null}
+              {isMetaDmChannel(conversation.channel) ? <span>{META_DM_LABELS[conversation.channel]} direct message: no phone number comes with it</span> : null}
               {!conversation.patient && !conversation.lead ? <span>Not linked to a patient or a lead</span> : null}
             </div>
             {conversation.summary ? (

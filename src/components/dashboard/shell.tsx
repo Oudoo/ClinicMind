@@ -10,7 +10,6 @@ import {
   Users,
   CalendarDays,
   Stethoscope,
-  Sparkles,
   MessagesSquare,
   Settings,
   Building2,
@@ -20,10 +19,10 @@ import {
   Banknote,
   ChartColumn,
   ChevronDown,
+  ListChecks,
   Menu,
   Search,
   X,
-  Tags,
   ClipboardCheck,
   FileText,
   Wallet,
@@ -45,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { UserMenu, type ShellUser } from "@/components/dashboard/user-menu";
+import { AssistantDock } from "@/components/dashboard/assistant-dock";
 
 export type { ShellUser };
 
@@ -67,9 +67,10 @@ const PRIMARY: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/appointments", label: "Appointments", icon: CalendarDays },
   { href: "/dashboard/patients", label: "Patients", icon: Users },
+  { href: "/dashboard/reports", label: "Reports", icon: ChartColumn, permission: "reports:read" },
 ];
 
-type GroupKey = "desk" | "clinical" | "billing" | "accounts" | "clinic";
+type GroupKey = "desk" | "clinical" | "money";
 
 /** The rest of the application, grouped by the work it belongs to. A group a role can open nothing in is not shown. */
 const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
@@ -77,8 +78,9 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
     label: "Front desk",
     items: [
       { href: "/dashboard/conversations", label: "Conversations", icon: MessagesSquare },
-      { href: "/dashboard/recalls", label: "Recalls", icon: PhoneCall, permission: "recalls:read" },
       { href: "/dashboard/leads", label: "Leads", icon: UserPlus, permission: "leads:read" },
+      { href: "/dashboard/follow-ups", label: "Follow-ups", icon: ListChecks, permission: "leads:read" },
+      { href: "/dashboard/recalls", label: "Recalls", icon: PhoneCall, permission: "recalls:read" },
     ],
   },
   clinical: {
@@ -88,37 +90,23 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
       { href: "/dashboard/quotes", label: "Treatment plans", icon: ClipboardList, permission: "quotes:read" },
       { href: "/dashboard/lab", label: "Lab work", icon: FlaskConical, permission: "lab:read" },
       { href: "/dashboard/concierge", label: "Concierge", icon: HeartPulse, permission: "concierge:read" },
-      { href: "/dashboard/assistant", label: "AI Assistant", icon: Sparkles, permission: "ai:assistant", clinician: true },
       { href: "/dashboard/evidence", label: "Evidence library", icon: BookOpenCheck, permission: "evidence:read" },
     ],
   },
-  billing: {
-    label: "Billing",
+  // Billing and accounts in one place: what the desk takes and what the owner reads.
+  money: {
+    label: "Money",
     items: [
       { href: "/dashboard/finance/invoices", label: "Invoices", icon: FileText, permission: "payments:write" },
       { href: "/dashboard/finance/cash", label: "Cash drawer", icon: Wallet, permission: "payments:write" },
       { href: "/dashboard/finance/unbilled", label: "Not billed", icon: ClipboardCheck, permission: "payments:write" },
       { href: "/dashboard/finance/instalments", label: "Instalments", icon: CalendarClock, permission: "payments:write" },
       { href: "/dashboard/finance/insurance", label: "Insurance", icon: ShieldCheck, permission: "insurance:read" },
-    ],
-  },
-  accounts: {
-    label: "Accounts",
-    items: [
       { href: "/dashboard/finance", label: "Finance", icon: Banknote, permission: "finance:read" },
       { href: "/dashboard/finance/expenses", label: "Expenses", icon: Receipt, permission: "expenses:read", also: ["/dashboard/finance/suppliers"] },
-      { href: "/dashboard/finance/prices", label: "Price list", icon: Tags, permission: "patients:write" },
       { href: "/dashboard/finance/doctor-pay", label: "Doctor pay", icon: HandCoins, permission: "finance:read" },
       { href: "/dashboard/finance/doctor-pay/me", label: "My pay", icon: HandCoins, roles: ["DOCTOR", "NURSE"] },
       { href: "/dashboard/finance/reports", label: "Finance reports", icon: FileSpreadsheet, permission: "finance:read" },
-    ],
-  },
-  clinic: {
-    label: "Clinic",
-    items: [
-      { href: "/dashboard/reports", label: "Reports", icon: ChartColumn, permission: "reports:read" },
-      { href: "/dashboard/guide", label: "How do I…", icon: LifeBuoy },
-      { href: "/dashboard/settings", label: "Settings", icon: Settings, also: ["/dashboard/audit"] },
     ],
   },
 };
@@ -131,24 +119,27 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
 export function navPlan(role: UserRole, isClinician: boolean): { order: GroupKey[]; open: GroupKey[] } {
   switch (role) {
     case "DOCTOR":
-      return { order: ["clinical", "desk", "accounts", "billing", "clinic"], open: ["clinical"] };
+      return { order: ["clinical", "desk", "money"], open: ["clinical"] };
     case "NURSE":
-      return { order: ["clinical", "desk", "billing", "accounts", "clinic"], open: ["clinical", "desk"] };
+      return { order: ["clinical", "desk", "money"], open: ["clinical", "desk"] };
     case "CLINIC_OWNER":
     case "SUPER_ADMIN":
-      return isClinician
-        ? { order: ["clinical", "accounts", "desk", "billing", "clinic"], open: ["clinical", "accounts"] }
-        : { order: ["accounts", "clinic", "desk", "billing", "clinical"], open: ["accounts", "clinic"] };
+      return isClinician ? { order: ["clinical", "money", "desk"], open: ["clinical", "money"] } : { order: ["money", "desk", "clinical"], open: ["money", "desk"] };
     default:
-      return { order: ["desk", "billing", "clinical", "accounts", "clinic"], open: ["desk", "billing"] };
+      return { order: ["desk", "money", "clinical"], open: ["desk", "money"] };
   }
 }
 
-/** Titles of pages reached from inside a section rather than the menu. */
+/** Titles of pages reached from the top bar or from inside a section rather than the menu. */
 const PAGE_TITLES: [prefix: string, title: string][] = [
   ["/dashboard/safety", "Safety overrides"],
   ["/dashboard/notifications", "Notifications"],
   ["/dashboard/finance/doctor-pay", "Pay statement"],
+  ["/dashboard/settings", "Settings"],
+  ["/dashboard/audit", "Audit log"],
+  ["/dashboard/guide", "How do I…"],
+  ["/dashboard/assistant", "AI Assistant"],
+  ["/dashboard/finance/prices", "Packages"],
 ];
 
 /** Shown to platform administrators (SUPER_ADMIN) above the clinic sections. */
@@ -322,8 +313,8 @@ export function DashboardShell({
 
   const brand = (
     <div className="flex h-14 min-w-0 shrink-0 items-center gap-2.5 px-5">
-      {/* Tenant logo from branding, else the default in /public/logo.svg */}
-      <img src={logoUrl || "/logo.svg"} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" />
+      {/* Tenant logo from branding, else the default in /public/logo.png */}
+      <img src={logoUrl || "/logo.png"} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" />
       <div className="min-w-0 leading-tight">
         <p className="truncate font-display text-sm font-medium">{productName}</p>
         <p className="truncate text-xs text-muted-foreground" title={tenantName}>
@@ -367,7 +358,7 @@ export function DashboardShell({
               <h1 className="sr-only">{title}</h1>
               {/* Without the rail (a small screen) the bar carries the clinic's brand. */}
               <Link href="/dashboard" className="flex min-w-0 items-center gap-2 rounded-md lg:hidden">
-                <img src={logoUrl || "/logo.svg"} alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md object-contain" />
+                <img src={logoUrl || "/logo.png"} alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md object-contain" />
                 <span className="truncate font-display text-sm font-medium">{productName}</span>
               </Link>
               {canSearch ? (
@@ -406,6 +397,14 @@ export function DashboardShell({
               <Link href="/dashboard/guide" className={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="How do I…" title="How do I…">
                 <LifeBuoy className="h-4 w-4" />
               </Link>
+              <Link
+                href="/dashboard/settings"
+                className={cn(buttonVariants({ variant: "ghost", size: "icon" }), pathname.startsWith("/dashboard/settings") || pathname.startsWith("/dashboard/audit") ? "bg-muted text-foreground" : undefined)}
+                aria-label="Settings"
+                title="Settings"
+              >
+                <Settings className="h-4 w-4" />
+              </Link>
               <NotificationBell />
               <ThemeToggle />
               <UserMenu user={user} />
@@ -414,6 +413,8 @@ export function DashboardShell({
           <main className="flex-1 p-4 sm:p-6">{children}</main>
         </div>
       </DialogPrimitive.Root>
+      {/* The clinic's AI, for clinicians, at the bottom left of every screen. */}
+      <AssistantDock chat={can(role, "ai:assistant") && user.isClinician} evidence={can(role, "evidence:read") && user.isClinician} />
     </div>
   );
 }

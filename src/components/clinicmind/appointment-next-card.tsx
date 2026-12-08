@@ -331,7 +331,6 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
             </div>
             <p className="mt-3 text-sm text-muted-foreground">
               <span className="text-foreground">{a.reason ?? "No reason given"}</span> · {KIND_LABEL[a.kind]} · {a.doctor?.fullName ?? "No doctor"}
-              {a.room ? ` · ${a.room}` : ""}
             </p>
             {data.recalls?.length ? (
               <div className="mt-3">
@@ -344,6 +343,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
             {canWrite && step ? (
               <Button
                 type="button"
+                variant="success"
                 size="lg"
                 className="w-full"
                 disabled={Boolean(pending)}
@@ -369,9 +369,8 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
               {canWrite && available.includes("NO_SHOW") ? (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="danger-outline"
                   size="sm"
-                  className="text-danger hover:bg-danger/10"
                   disabled={Boolean(pending)}
                   onClick={() => setDialog({ kind: "no-show", appointment: a })}
                 >
@@ -439,7 +438,6 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
                       <p className="truncate text-xs text-muted-foreground">
                         {variant === "patient" ? `${dayLabel(qStart)} · ` : ""}
                         {q.doctor?.fullName ?? "No doctor"}
-                        {q.room ? ` · ${q.room}` : ""}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center">

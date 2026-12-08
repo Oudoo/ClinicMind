@@ -5,8 +5,9 @@ import { deliverOutbound } from "./provider";
 
 /**
  * One door for every outbound patient message (concierge steps, reminders,
- * inbox replies). The messaging module owns delivery: WhatsApp Cloud API or
- * the clinic's inbox webhook when the tenant's channel is connected
+ * inbox replies). The messaging module owns delivery: WhatsApp Cloud API,
+ * Messenger / Instagram through the same Meta app, or the clinic's inbox
+ * webhook when the tenant's channel is connected
  * (modules/messaging/provider.ts), otherwise the message is written to the
  * patient's conversation with delivery LOGGED so the record (and the demo)
  * still shows what would have gone out. Callers never deal with providers.
@@ -42,8 +43,8 @@ export async function sendPatientMessage(tenantId: string, input: OutboundMessag
   const channel = input.channel ?? "WHATSAPP";
   const phone = input.phone ? normalisePhone(input.phone) : null;
 
-  const threadSelect = { id: true, contactPhone: true, patientId: true, leadId: true } as const;
-  let conversation: { id: string; contactPhone: string | null; patientId: string | null; leadId: string | null } | null = null;
+  const threadSelect = { id: true, contactPhone: true, externalId: true, lastInboundAt: true, patientId: true, leadId: true } as const;
+  let conversation: { id: string; contactPhone: string | null; externalId: string | null; lastInboundAt: Date | null; patientId: string | null; leadId: string | null } | null = null;
   let createdConversation = false;
   if (input.conversationId) {
     conversation = await db.conversation.findFirst({ where: { id: input.conversationId, tenantId }, select: threadSelect });
@@ -111,6 +112,9 @@ export async function sendPatientMessage(tenantId: string, input: OutboundMessag
     tenantId,
     channel,
     to: phone ?? conversation.contactPhone,
+    // Messenger / Instagram answer the thread's page-scoped id, inside the window that opens with the patient's last message.
+    recipientId: conversation.externalId,
+    lastInboundAt: conversation.lastInboundAt,
     body: input.body,
     messageId: message.id,
     conversationId: conversation.id,

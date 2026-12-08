@@ -23,6 +23,8 @@ export interface TreatmentOption {
   priceFrom: number | null;
   priceTo: number | null;
   depositAmount: number | null;
+  /** How many sessions a course of it usually takes (the default stages of a procedure without a package). */
+  courseSessions?: number | null;
 }
 
 /** One price-list item as the procedure dialog offers it (price as of the day asked for). */

@@ -100,14 +100,17 @@ export interface TemplateVarsDTO {
 
 /**
  * How a reply on the thread's channel leaves the building: through WhatsApp
- * Cloud, through the clinic's inbox webhook, or `logged` (no channel
- * connected: written to the record only).
+ * Cloud, through Meta's Messenger or Instagram messaging (the same Meta app
+ * and Page access token), through the clinic's inbox webhook, or `logged`
+ * (no channel connected: written to the record only).
  */
-export type DeliveryModeKey = "logged" | "whatsapp_cloud" | "inbox_webhook";
+export type DeliveryModeKey = "logged" | "whatsapp_cloud" | "messenger" | "instagram" | "inbox_webhook";
 
 export const DELIVERY_MODE_LABELS: Record<DeliveryModeKey, string> = {
   logged: "No channel connected: replies are logged on the record",
   whatsapp_cloud: "Replies go out through the WhatsApp Cloud API",
+  messenger: "Replies go out through Messenger (Meta Graph API)",
+  instagram: "Replies go out through Instagram messaging (Meta Graph API)",
   inbox_webhook: "Replies go out through the clinic's inbox webhook",
 };
 
@@ -137,6 +140,14 @@ export interface IntegrationStatusDTO {
   provider: "manual" | "whatsapp_cloud" | "inbox_webhook";
   enabled: boolean;
   phoneNumberId: string | null;
+  /** Messenger: the Facebook Page whose inbox the clinic answers (same Meta app as WhatsApp). */
+  pageId: string | null;
+  /** Whether a Page access token is stored (encrypted); the token itself is never returned. */
+  pageAccessTokenSet: boolean;
+  /** The token's last four characters, for owners only, so they can tell which token is in. */
+  pageAccessTokenHint: string | null;
+  /** Instagram: the professional account connected to the Page. */
+  instagramAccountId: string | null;
   outboundUrl: string | null;
   secretPrefix: string | null;
   hasSecret: boolean;

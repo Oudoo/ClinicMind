@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { AlertTriangle, CalendarClock, Loader2, Mic, MoreHorizontal } from "lucide-react";
+import { AlertTriangle, Banknote, CalendarClock, Loader2, Mic, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/primitives";
 import { formatTimeInTz } from "@/lib/time";
@@ -29,6 +29,8 @@ export interface AppointmentActions {
   onNoShow?: (appointment: AppointmentDTO) => void;
   /** Open the dictated notes of the booking (dictate, read, remove). */
   onNotes?: (appointment: AppointmentDTO) => void;
+  /** Take a payment from the patient for this visit (roles that take money). */
+  onPay?: (appointment: AppointmentDTO) => void;
 }
 
 const DESTRUCTIVE: readonly AppointmentStatus[] = ["CANCELLED", "NO_SHOW"];
@@ -68,7 +70,7 @@ export function AppointmentCard({
   const end = new Date(appointment.endsAt);
   const time = `${formatTimeInTz(start, timezone)}–${formatTimeInTz(end, timezone)}`;
   const transitions = allowedTransitions(appointment.status);
-  const showMenu = canWrite && (transitions.length > 0 || isReschedulable(appointment.status) || Boolean(actions.onNotes));
+  const showMenu = (canWrite && (transitions.length > 0 || isReschedulable(appointment.status) || Boolean(actions.onNotes))) || Boolean(actions.onPay);
   const muted = appointment.status === "CANCELLED" || appointment.status === "NO_SHOW";
   // What the patient owes, for the desk (roles that take payments), on visits still to happen or under way.
   const balance = muted || appointment.status === "COMPLETED" || appointment.status === "WAITLISTED" ? null : appointment.patientBalance;
@@ -78,7 +80,7 @@ export function AppointmentCard({
   const doctor = appointment.doctor?.fullName ?? "No doctor assigned";
   const what = appointment.reason ?? KIND_LABEL[appointment.kind];
   // Everything about the visit in one line, for the tooltip of a shortened entry.
-  const summary = [appointment.reason, KIND_LABEL[appointment.kind], doctor, appointment.room].filter(Boolean).join(" · ");
+  const summary = [appointment.reason, KIND_LABEL[appointment.kind], doctor].filter(Boolean).join(" · ");
 
   const menu = showMenu ? (
     <AppointmentActionsMenu appointment={appointment} timezone={timezone} pending={pending} actions={actions} />
@@ -146,7 +148,6 @@ export function AppointmentCard({
           <p className="truncate text-xs text-muted-foreground" title={summary}>
             <span className={muted ? undefined : "text-foreground/80"}>{what}</span>
             {appointment.reason ? ` · ${KIND_LABEL[appointment.kind]}` : ""} · {doctor}
-            {appointment.room ? ` · ${appointment.room}` : ""}
           </p>
           {cancelReason}
         </div>
@@ -161,7 +162,7 @@ export function AppointmentCard({
           {canWrite ? (
             <div className="ml-auto flex items-center gap-1 md:ml-0 md:w-44 md:shrink-0 md:justify-end">
               {step ? (
-                <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => actions.onTransition(appointment, step)}>
+                <Button type="button" variant="success-outline" size="sm" disabled={pending} onClick={() => actions.onTransition(appointment, step)}>
                   {transitionLabel(appointment.status, step)}
                 </Button>
               ) : null}
@@ -285,6 +286,12 @@ function ActionsMenuItems({ appointment, timezone, actions }: { appointment: App
         <MenuItem onSelect={() => actions.onNotes?.(appointment)}>
           <Mic className="h-4 w-4" />
           {appointment.notesCount ? `Notes · ${appointment.notesCount}` : "Dictate a note"}
+        </MenuItem>
+      ) : null}
+      {actions.onPay && appointment.status !== "CANCELLED" && appointment.status !== "NO_SHOW" ? (
+        <MenuItem onSelect={() => actions.onPay?.(appointment)}>
+          <Banknote className="h-4 w-4" />
+          Record payment…
         </MenuItem>
       ) : null}
       {destructive.length && (regular.length || reschedulable || actions.onNotes) ? (

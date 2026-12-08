@@ -49,7 +49,7 @@ export function VisitJourney() {
           </span>
           <div className="min-w-0 flex-1 sm:min-w-[14rem]">
             <p className="truncate text-sm font-medium">Sherif Nabil</p>
-            <p className="truncate text-xs text-muted-foreground">Psoriasis consultation · Dr. Mariam Tarek · Room 2</p>
+            <p className="truncate text-xs text-muted-foreground">Psoriasis consultation · Dr. Mariam Tarek</p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:ms-auto sm:justify-end">
             <Badge tone="warning">Owes 1,100 EGP</Badge>
@@ -82,7 +82,7 @@ export function VisitJourney() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">Mahmoud Zaki</p>
-            <p className="truncate text-xs text-muted-foreground">Eczema flare · Dr. Mariam Tarek · Procedure room</p>
+            <p className="truncate text-xs text-muted-foreground">Eczema flare · Dr. Mariam Tarek</p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <AppointmentStatusBadge status="IN_PROGRESS" />

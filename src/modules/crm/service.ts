@@ -629,6 +629,57 @@ export async function markLost(tenantId: string, id: string, rawInput: unknown, 
   return toCard(after, owners);
 }
 
+export const NewEnquiryInput = z.object({
+  /** The service enquired about now (a treatment key). */
+  interest: zText(80).min(1, "Choose a service"),
+  notes: zOptionalText(4000),
+});
+
+/**
+ * The same person, a new enquiry for another service: a won (or lost) lead is
+ * one service's story and stays as it ended; this starts a fresh lead at NEW
+ * for the new service with the same contact details, owner and patient link,
+ * so the pipeline is per service and nobody is stuck at "Won".
+ */
+export async function newEnquiryFromLead(tenantId: string, id: string, rawInput: unknown, actor: Actor = {}) {
+  const input = NewEnquiryInput.parse(rawInput);
+  const before = await requireLead(tenantId, id);
+  const treatments = await checkInterests(tenantId, [input.interest]);
+  const service = treatments.get(input.interest)?.name ?? input.interest;
+  const now = new Date();
+  const lead = await db.lead.create({
+    data: {
+      tenantId,
+      fullName: before.fullName,
+      phone: before.phone,
+      whatsapp: before.whatsapp,
+      email: before.email,
+      source: before.source,
+      campaignId: null,
+      interests: [input.interest],
+      ownerId: before.ownerId,
+      patientId: before.patientId,
+      notes: input.notes ?? `New enquiry about ${service}; earlier enquiry ${before.stage === "WON" ? "won" : before.stage === "LOST" ? "lost" : "open"} (${before.interests.join(", ") || "no service named"}).`,
+      stage: "NEW",
+      firstTouchAt: now,
+    },
+    include: leadListInclude,
+  });
+  await audit({
+    tenantId,
+    actorId: actor.id,
+    actorEmail: actor.email,
+    ip: actor.ip,
+    action: "lead.new_enquiry",
+    entity: "Lead",
+    entityId: lead.id,
+    before: { fromLeadId: before.id, stage: before.stage, interests: before.interests },
+    after: leadSnapshot(lead),
+  });
+  const owners = await userNames(tenantId, [lead.ownerId]);
+  return toCard(lead, owners);
+}
+
 export async function reopenLead(tenantId: string, id: string, actor: Actor = {}) {
   const before = await requireLead(tenantId, id);
   if (before.stage !== "LOST") throw new LeadStateError("not_lost", "Only a lost lead can be reopened.");

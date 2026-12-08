@@ -49,7 +49,7 @@ export function PaymentVoidButton({ paymentId, label, onDone }: { paymentId: str
 
   return (
     <>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)} aria-label={`Void ${label}`} title="Void this payment">
+      <Button type="button" size="sm" variant="danger-outline" onClick={() => setOpen(true)} aria-label={`Void ${label}`} title="Void this payment">
         <Ban className="h-3.5 w-3.5" aria-hidden="true" />
         <span className="sr-only sm:not-sr-only">Void</span>
       </Button>

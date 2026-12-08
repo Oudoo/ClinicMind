@@ -118,7 +118,7 @@ export function ProcedureCancelButton({ procedureId, label, onDone }: { procedur
 
   return (
     <>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)} aria-label={`Cancel ${label}`} title="Cancel this procedure">
+      <Button type="button" size="sm" variant="danger-outline" onClick={() => setOpen(true)} aria-label={`Cancel ${label}`} title="Cancel this procedure">
         <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
         <span className="sr-only sm:not-sr-only">Cancel</span>
       </Button>

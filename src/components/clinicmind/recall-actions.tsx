@@ -353,7 +353,6 @@ function BookRecallDialog({ recall, timezone, onOpenChange, onDone }: { recall: 
   });
   const [duration, setDuration] = useState(30);
   const [time, setTime] = useState("");
-  const [room, setRoom] = useState("");
   const [reason, setReason] = useState(recall.label);
   const [slots, setSlots] = useState<{ key: string; data: FreeSlotsResponse | null; error: string | null } | null>(null);
   const [reload, setReload] = useState(0);
@@ -406,7 +405,7 @@ function BookRecallDialog({ recall, timezone, onOpenChange, onDone }: { recall: 
     try {
       await apiFetch(`/api/recalls/${recall.id}/book`, {
         method: "POST",
-        body: { doctorId, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + duration * 60_000).toISOString(), room, reason },
+        body: { doctorId, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + duration * 60_000).toISOString(), reason },
       });
       toast({ title: `Booked ${recall.patient.fullName}`, description: `${formatDateInTz(start, timezone, { weekday: "short", day: "numeric", month: "short" })} ${formatTimeInTz(start, timezone)} · ${recall.label}`, tone: "success" });
       onDone();
@@ -500,9 +499,6 @@ function BookRecallDialog({ recall, timezone, onOpenChange, onDone }: { recall: 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Start" htmlFor={`${id}-time`} hint={hint("startsAt", "Or type a time")}>
               <Input id={`${id}-time`} type="time" step={900} value={time} onChange={(e) => setTime(e.target.value)} aria-invalid={issues.startsAt ? true : undefined} />
-            </Field>
-            <Field label="Room" htmlFor={`${id}-room`} hint={hint("room", "Optional")}>
-              <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="Room 1" />
             </Field>
             <Field label="Reason" htmlFor={`${id}-reason`} hint={hint("reason")}>
               <Input id={`${id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />

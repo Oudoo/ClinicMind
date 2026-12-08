@@ -153,7 +153,8 @@ const PATIENT_SUGGESTIONS = [
 
 const DISCLAIMER = "Decision support from this clinic's records; verify before acting.";
 
-export function AssistantChat({ initialPatient = null }: { initialPatient?: PatientOption | null }) {
+/** `embedded`: inside the floating panel, where the panel is the frame and sets the height. */
+export function AssistantChat({ initialPatient = null, embedded = false }: { initialPatient?: PatientOption | null; embedded?: boolean }) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -259,7 +260,7 @@ export function AssistantChat({ initialPatient = null }: { initialPatient?: Pati
   const suggestions = patient ? PATIENT_SUGGESTIONS : CLINIC_SUGGESTIONS;
 
   return (
-    <div className="bento flex h-[calc(100vh-7.5rem)] min-w-0 flex-col p-0">
+    <div className={embedded ? "flex h-full min-w-0 flex-col" : "bento flex h-[calc(100vh-7.5rem)] min-w-0 flex-col p-0"}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <span className="data-label">Patient context</span>
         {patient ? (

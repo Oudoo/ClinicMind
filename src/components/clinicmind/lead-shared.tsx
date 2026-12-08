@@ -1,3 +1,4 @@
+import { Facebook, Instagram } from "lucide-react";
 import { ApiError } from "@/lib/http";
 import { addDays, dateKeyInTz, zonedParts } from "@/lib/time";
 import { cn, initials } from "@/lib/utils";
@@ -92,8 +93,18 @@ export function SourceBadge({ source }: { source: LeadSourceKey }) {
   );
 }
 
+const CHANNEL_TONE: Partial<Record<ChannelKey, Tone>> = { WHATSAPP: "success", WEB_CHAT: "accent", MESSENGER: "accent", INSTAGRAM: "accent" };
+/** Meta's two DM products carry their own icon so the desk tells them apart from WhatsApp at a glance. */
+const CHANNEL_ICON: Partial<Record<ChannelKey, typeof Facebook>> = { MESSENGER: Facebook, INSTAGRAM: Instagram };
+
 export function ChannelBadge({ channel }: { channel: ChannelKey }) {
-  return <Badge tone={channel === "WHATSAPP" ? "success" : channel === "WEB_CHAT" ? "accent" : "default"}>{CHANNEL_LABELS[channel]}</Badge>;
+  const Icon = CHANNEL_ICON[channel];
+  return (
+    <Badge tone={CHANNEL_TONE[channel] ?? "default"}>
+      {Icon ? <Icon className="h-3 w-3" aria-hidden="true" /> : null}
+      {CHANNEL_LABELS[channel]}
+    </Badge>
+  );
 }
 
 export function ObjectionBadges({ objections, className }: { objections: readonly ObjectionTagKey[]; className?: string }) {
@@ -196,10 +207,13 @@ export interface LeadQueryState {
 
 export const LEAD_FILTER_KEYS = ["q", "stage", "source", "ownerId", "interest", "campaignId", "from", "to"] as const;
 
-/** `/dashboard/leads?tab=list&source=…`: defaults (pipeline, page 1, newest first) stay out of the URL. */
+/**
+ * `/dashboard/leads?tab=list&source=…`: defaults (pipeline, page 1, newest first) stay out of the
+ * URL. The follow-ups are a page of their own in the menu (`/dashboard/follow-ups`).
+ */
 export function leadsHref(tab: LeadsTab, query: LeadQueryState = {}): string {
   const params = new URLSearchParams();
-  if (tab !== "pipeline") params.set("tab", tab);
+  if (tab !== "pipeline" && tab !== "follow-ups") params.set("tab", tab);
   for (const [key, value] of Object.entries(query)) {
     if (value === undefined || value === null || value === "") continue;
     if (key === "page" && Number(value) <= 1) continue;
@@ -207,7 +221,7 @@ export function leadsHref(tab: LeadsTab, query: LeadQueryState = {}): string {
     params.set(key, String(value));
   }
   const qs = params.toString();
-  return `/dashboard/leads${qs ? `?${qs}` : ""}`;
+  return `${tab === "follow-ups" ? "/dashboard/follow-ups" : "/dashboard/leads"}${qs ? `?${qs}` : ""}`;
 }
 
 const CRM_ERRORS: Record<string, string> = {

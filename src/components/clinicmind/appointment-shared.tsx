@@ -104,7 +104,7 @@ export function freeSlotsUrl(p: FreeSlotsParams): string {
 }
 
 /**
- * The day's grid for a doctor and/or room from `GET /api/appointments/free-slots`,
+ * The day's grid for a doctor from `GET /api/appointments/free-slots`,
  * refetched (debounced) whenever the parameters change. Nothing is fetched until
  * a doctor or a room is chosen.
  */
@@ -291,7 +291,7 @@ export function ConflictNotice({
                 </span>
                 <span>
                   {c.doctor?.fullName ?? "No doctor"}
-                  {c.room ? ` · ${c.room}` : ""} · {c.patient.fullName} · {STATUS_LABEL[c.status].toLowerCase()}
+                  · {c.patient.fullName} · {STATUS_LABEL[c.status].toLowerCase()}
                 </span>
               </li>
             );

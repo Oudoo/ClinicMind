@@ -93,7 +93,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
         action={
           <FinanceActions
             timezone={timezone}
-            treatments={treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount }))}
+            treatments={treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount, courseSessions: t.courseSessions }))}
             priceItems={toPriceOptions(prices.items)}
             doctors={doctors}
             canPay={canPay}

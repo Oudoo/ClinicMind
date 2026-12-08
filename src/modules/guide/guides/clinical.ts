@@ -261,7 +261,7 @@ export const CLINICAL: GuideArticle[] = [
     keywords: ["assistant", "ai", "search records", "cohort", "citations"],
     start: { href: "/dashboard/assistant", label: "AI Assistant" },
     steps: [
-      { text: "Open AI Assistant.", href: "/dashboard/assistant" },
+      { text: "Open the assistant: the round button at the bottom left of every screen (or the AI Assistant page).", href: "/dashboard/assistant" },
       { text: "To ask about one patient, search them under Patient context." },
       { text: "Type or dictate your question, or click a suggestion, and send it." },
       { text: "Read the answer and its citations. Clear patient context to ask about everyone." },

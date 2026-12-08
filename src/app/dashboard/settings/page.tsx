@@ -18,6 +18,10 @@ import { ReminderSettingsCard } from "@/components/clinicmind/reminder-settings-
 import { readReminderSettings } from "@/modules/messaging/reminder-settings";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import { SettingsTabs, resolveSettingsTab, settingsTabsFor } from "@/components/dashboard/settings-tabs";
+import { PriceListSection } from "@/components/clinicmind/price-list-section";
+import { ServicesSection } from "@/components/clinicmind/services-section";
+import { PayRulesEditor } from "@/components/clinicmind/doctor-pay-actions";
+import { payDoctors } from "@/modules/finance/doctor-pay";
 
 const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> = {
   ACTIVE: "success",
@@ -32,11 +36,12 @@ export const dynamic = "force-dynamic";
  * only the open section's data is read. The audit log is the last tab, at its
  * own route.
  */
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getActingContext();
   if (!ctx) return null;
+  const sp = await searchParams;
   const tabs = settingsTabsFor(ctx.role, !!ctx.userId);
-  const tab = resolveSettingsTab((await searchParams).tab, tabs);
+  const tab = resolveSettingsTab(Array.isArray(sp.tab) ? sp.tab[0] : sp.tab, tabs);
 
   const tenant = await db.tenant
     .findUnique({
@@ -63,7 +68,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
-      <SectionTitle title="Settings" description="Your clinic's branding, team, messages and integrations, one section at a time." />
+      <SectionTitle title="Settings" description="Your clinic's branding, team, services and prices, pay rules, messages and integrations, one section at a time." />
       <SettingsTabs tabs={tabs} active={tab} />
 
       {tab === "branding" ? (
@@ -114,6 +119,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </div>
       ) : null}
 
+      {tab === "services" ? <ServicesSection ctx={ctx} /> : null}
+      {tab === "packages" ? <PriceListSection ctx={ctx} sp={sp} basePath="/dashboard/settings?tab=packages" /> : null}
+      {tab === "pay" && can(ctx.role, "tenant:manage") ? (
+        <div className="space-y-4">
+          <SectionTitle
+            level="section"
+            title="Pay rules"
+            description="How each doctor, the owner and each nurse is paid: a share (percentage) of what is billed or collected for their work, with the lab and material costs taken off first if you choose, or a fixed fee per session; one rule for everything and, where it differs, one per category. Changes apply to every month not closed yet."
+          />
+          <PayRulesEditor doctors={await payDoctors(ctx.tenantId)} />
+        </div>
+      ) : null}
       {tab === "discounts" ? <DiscountLimitsCard initial={await discountLimits(ctx.tenantId)} canEdit={can(ctx.role, "tenant:manage")} /> : null}
       {tab === "notifications" ? <NotificationPreferences tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
       {tab === "messaging" ? <MessagingIntegrationCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}

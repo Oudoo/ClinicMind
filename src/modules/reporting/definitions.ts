@@ -193,6 +193,8 @@ export const CHANNEL_LABELS: Record<string, string> = {
   SMS: "SMS",
   WEB_CHAT: "Web chat",
   IN_PERSON: "In person",
+  MESSENGER: "Messenger",
+  INSTAGRAM: "Instagram",
 };
 
 export const ALERT_METRICS = [

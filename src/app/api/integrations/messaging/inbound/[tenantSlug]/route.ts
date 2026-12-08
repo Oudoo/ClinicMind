@@ -9,6 +9,7 @@ import {
   applyDeliveryReceipts,
   handleInbound,
   isReceiptPayload,
+  parseMetaDmPayload,
   parseMetaPayload,
   parseMetaStatuses,
   type DeliveryReceipt,
@@ -48,7 +49,8 @@ async function findTenant(slug: string) {
 /**
  * `GET /api/integrations/messaging/inbound/[tenantSlug]?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…`
  * — Meta's webhook verification handshake: answers the challenge when the
- * verify token equals `WHATSAPP_VERIFY_TOKEN`.
+ * verify token equals `WHATSAPP_VERIFY_TOKEN`. One handshake serves the
+ * WhatsApp, Messenger and Instagram products of the clinic's Meta app.
  */
 export async function GET(req: Request, { params }: Params) {
   const { tenantSlug } = await params;
@@ -72,7 +74,10 @@ export async function GET(req: Request, { params }: Params) {
  * externalId?, ref?, channel? }` or an array of them, or a receipt
  * `{ event: "message.status", messageId | externalId, status }`) or, for a
  * WhatsApp Cloud integration, Meta's `X-Hub-Signature-256` under
- * `WHATSAPP_APP_SECRET` with Meta's payload (`messages[]` and `statuses[]`).
+ * `WHATSAPP_APP_SECRET` with Meta's payload: WhatsApp (`object:
+ * "whatsapp_business_account"`, `messages[]` and `statuses[]`), Messenger
+ * (`object: "page"`) or Instagram (`object: "instagram"`), whose messages
+ * open MESSENGER / INSTAGRAM threads keyed by the sender's page-scoped id.
  * Rate-limited per tenant and capped at 1 MB; a bad or missing signature, an
  * unknown tenant and a missing integration all look the same (401). Retries
  * with the same message id are accepted once.
@@ -114,8 +119,14 @@ async function receive(req: Request, tenant: { id: string; slug: string }): Prom
       const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
       if (integration.provider !== "whatsapp_cloud" || !appSecret || !signatureMatches(appSecret, raw, metaSignature)) return deny(401);
       const json: unknown = JSON.parse(raw);
-      messages = parseMetaPayload(json);
-      receipts = parseMetaStatuses(json);
+      const object = json && typeof json === "object" ? (json as { object?: unknown }).object : undefined;
+      if (object === "page" || object === "instagram") {
+        // Messenger and Instagram DMs: same app, app secret and webhook; echoes and receipts are dropped by the parser.
+        messages = parseMetaDmPayload(json);
+      } else {
+        messages = parseMetaPayload(json);
+        receipts = parseMetaStatuses(json);
+      }
     } else {
       return deny(401);
     }

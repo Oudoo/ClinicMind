@@ -1,4 +1,4 @@
-import type { ChannelType, ObjectionTag } from "@prisma/client";
+import type { ChannelType, ObjectionTag, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db, notDeleted } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -7,19 +7,26 @@ import { notify } from "@/modules/notifications/service";
 import { createLead } from "@/modules/crm/service";
 import { CHANNELS, channelToSource, normalisePhone, type LeadSourceKey } from "@/modules/crm/shared";
 import { claimConfirmationReply, finishConfirmationReply } from "@/modules/appointments/confirmation";
+import { META_DM_LABELS, integrationChannelFor, isMetaDmChannel, metaDmContactName, type MetaDmChannel } from "./channels";
 import { claimConsentReply, finishConsentReply } from "./consent";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import { tagObjections } from "./tagger";
 
 /**
- * Inbound messages from the connected channel (WhatsApp Cloud webhook or the
- * clinic's inbox webhook). The handler finds or opens the thread, stores the
- * message, suggests objection tags, opens a lead for an unknown contact and
- * tells the assigned receptionist. Idempotent on the provider's message id.
+ * Inbound messages from the connected channel (WhatsApp Cloud webhook, Meta's
+ * Messenger and Instagram deliveries to the same webhook, or the clinic's
+ * inbox webhook). The handler finds or opens the thread, stores the message,
+ * suggests objection tags, opens a lead for an unknown contact and tells the
+ * assigned receptionist. Idempotent on the provider's message id.
  */
 export interface InboundMessage {
   channel: ChannelType;
-  /** Sender phone in any common format; normalised to E.164. */
+  /**
+   * Sender phone in any common format, normalised to E.164 — except on
+   * MESSENGER and INSTAGRAM, where it is the sender's page-scoped id (PSID /
+   * IGSID): not a phone, never matched against patients, kept as the thread's
+   * externalId.
+   */
   from: string;
   name?: string | null;
   body: string;
@@ -31,6 +38,8 @@ export interface InboundMessage {
   ref?: string | null;
   locale?: string | null;
   receivedAt?: Date | null;
+  /** Stored on the message (attachment URLs, the Page or account the delivery was for). */
+  meta?: Record<string, unknown> | null;
 }
 
 const blankToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
@@ -108,6 +117,108 @@ export function parseMetaPayload(payload: unknown): InboundMessage[] {
   return out;
 }
 
+// ── Messenger & Instagram ────────────────────────────────────────────────────
+
+/** Attachment types in words, as the thread shows them: `[photo]`, `[voice note]`… */
+const ATTACHMENT_WORDS: Record<string, string> = {
+  image: "photo",
+  video: "video",
+  audio: "voice note",
+  file: "file",
+  location: "location",
+  fallback: "link",
+  template: "template",
+  share: "shared post",
+  story_mention: "story mention",
+  ig_reel: "reel",
+  reel: "reel",
+};
+
+export interface MetaDmAttachment {
+  /** The word shown in the thread (`photo`). */
+  kind: string;
+  /** Meta's own type (`image`). */
+  type: string;
+  /** Meta's short-lived CDN URL, when given. */
+  url: string | null;
+}
+
+function describeAttachment(raw: unknown): MetaDmAttachment | null {
+  if (!raw || typeof raw !== "object") return null;
+  const a = raw as { type?: unknown; payload?: { url?: unknown; sticker_id?: unknown } };
+  const type = typeof a.type === "string" && a.type ? a.type : "attachment";
+  const kind = a.payload?.sticker_id ? "sticker" : (ATTACHMENT_WORDS[type] ?? type.replace(/_/g, " "));
+  return { kind, type, url: typeof a.payload?.url === "string" ? a.payload.url : null };
+}
+
+/** Meta stamps these events in milliseconds, but a few payload shapes carry seconds. */
+function metaTimestamp(value: unknown): Date | null {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return new Date(n < 1e11 ? n * 1000 : n);
+}
+
+/**
+ * One `messaging[]` event (or a `changes[].value` of field `messages`) of a
+ * Messenger or Instagram delivery. Only a person's message comes back: echoes
+ * of the Page's own messages, unsends, delivery and read receipts, postbacks
+ * and reactions carry nothing for the desk.
+ */
+function parseMetaDmEvent(event: unknown, channel: MetaDmChannel, accountId: string | null): InboundMessage | null {
+  if (!event || typeof event !== "object") return null;
+  const e = event as { sender?: { id?: unknown }; timestamp?: unknown; message?: unknown };
+  const sender = typeof e.sender?.id === "string" ? e.sender.id : "";
+  const message = e.message && typeof e.message === "object" ? (e.message as Record<string, unknown>) : null;
+  if (!sender || !message) return null;
+  if (message.is_echo === true || message.is_deleted === true || sender === accountId) return null;
+  const text = typeof message.text === "string" ? message.text.trim() : "";
+  const attachments = Array.isArray(message.attachments) ? message.attachments.map(describeAttachment).filter((a): a is MetaDmAttachment => a !== null) : [];
+  const words = attachments.map((a) => `[${a.kind}]`);
+  if (message.is_unsupported === true && !text && !words.length) words.push("[unsupported message]");
+  const body = [text, ...words].filter(Boolean).join(" ");
+  if (!body) return null;
+  return {
+    channel,
+    from: sender,
+    name: null,
+    body: body.slice(0, 4000),
+    externalId: typeof message.mid === "string" && message.mid ? message.mid : null,
+    conversationExternalId: sender,
+    ref: null,
+    locale: null,
+    receivedAt: metaTimestamp(e.timestamp),
+    meta: { platform: channel.toLowerCase(), accountId, ...(attachments.length ? { attachments } : {}) },
+  };
+}
+
+/**
+ * Messages inside a Messenger (`object: "page"`) or Instagram (`object:
+ * "instagram"`) webhook delivery: `entry[].messaging[]`, or Instagram's
+ * `entry[].changes[]` with field `messages`. The sender's page-scoped id is
+ * the thread key (`from` and `conversationExternalId`); attachments become
+ * their type in words with the URL kept in `meta`.
+ */
+export function parseMetaDmPayload(payload: unknown): InboundMessage[] {
+  const root = payload as { object?: unknown; entry?: unknown } | null;
+  const channel: MetaDmChannel | null = root?.object === "page" ? "MESSENGER" : root?.object === "instagram" ? "INSTAGRAM" : null;
+  if (!channel) return [];
+  const out: InboundMessage[] = [];
+  const entries = Array.isArray(root?.entry) ? root.entry : [];
+  for (const entry of entries as { id?: unknown; messaging?: unknown; changes?: unknown }[]) {
+    const accountId = typeof entry?.id === "string" ? entry.id : null;
+    const events: unknown[] = Array.isArray(entry?.messaging) ? [...entry.messaging] : [];
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    for (const change of changes as { field?: unknown; value?: unknown }[]) {
+      if (change?.field === "messages" && change.value && typeof change.value === "object") events.push(change.value);
+    }
+    for (const event of events) {
+      const parsed = parseMetaDmEvent(event, channel, accountId);
+      if (parsed) out.push(parsed);
+    }
+  }
+  return out;
+}
+
 export interface InboundResult {
   conversationId: string;
   messageId: string;
@@ -123,7 +234,14 @@ export interface InboundResult {
 
 /** Store an inbound message for the tenant (see module doc). */
 export async function handleInbound(tenantId: string, msg: InboundMessage): Promise<InboundResult> {
-  const phone = normalisePhone(msg.from);
+  // On Messenger and Instagram the sender is a page-scoped id, not a number: the
+  // thread is keyed by it, and nobody is matched to a patient or lead by phone.
+  const metaDm = isMetaDmChannel(msg.channel) ? msg.channel : null;
+  const phone = metaDm ? null : normalisePhone(msg.from);
+  const threadKey = msg.conversationExternalId ?? (metaDm ? msg.from : null);
+  const address = phone ?? msg.from;
+  /** Who the sender is called when no name is known: their number, or "Messenger contact 1234". */
+  const anonymousName = metaDm ? metaDmContactName(metaDm, msg.from) : address;
   const arrived = new Date();
   // The provider's timestamp is kept, unless it claims to come from the future.
   const now = msg.receivedAt && msg.receivedAt.getTime() <= arrived.getTime() ? msg.receivedAt : arrived;
@@ -132,7 +250,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
     // One contact's messages are stored one at a time: a provider retry or a
     // burst from a new number must not race into a duplicate message or into
     // two threads for the same person.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`inbound:${tenantId}:${msg.channel}:${phone}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`inbound:${tenantId}:${msg.channel}:${address}`}))`;
 
     if (msg.externalId) {
       const existing = await tx.message.findFirst({
@@ -156,20 +274,25 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
     }
 
     // The thread: by the provider's thread id, else the latest thread of this number on the channel.
-    let conversation = msg.conversationExternalId
-      ? await tx.conversation.findFirst({ where: { tenantId, channel: msg.channel, externalId: msg.conversationExternalId }, orderBy: { updatedAt: "desc" } })
+    let conversation = threadKey
+      ? await tx.conversation.findFirst({ where: { tenantId, channel: msg.channel, externalId: threadKey }, orderBy: { updatedAt: "desc" } })
       : null;
-    if (!conversation) {
+    if (!conversation && phone) {
       conversation = await tx.conversation.findFirst({ where: { tenantId, channel: msg.channel, contactPhone: phone }, orderBy: { updatedAt: "desc" } });
     }
 
+    // A number finds its patient or lead; a Messenger / Instagram id finds nobody until the desk links the thread.
     const [patient, lead] = await Promise.all([
       conversation?.patientId
         ? tx.patient.findFirst({ where: { id: conversation.patientId, tenantId }, select: { id: true, fullName: true, language: true } })
-        : tx.patient.findFirst({ where: { tenantId, ...notDeleted, OR: [{ phone }, { whatsapp: phone }] }, select: { id: true, fullName: true, language: true } }),
+        : phone
+          ? tx.patient.findFirst({ where: { tenantId, ...notDeleted, OR: [{ phone }, { whatsapp: phone }] }, select: { id: true, fullName: true, language: true } })
+          : null,
       conversation?.leadId
         ? tx.lead.findFirst({ where: { id: conversation.leadId, tenantId }, select: { id: true, fullName: true } })
-        : tx.lead.findFirst({ where: { tenantId, ...notDeleted, OR: [{ phone }, { whatsapp: phone }] }, orderBy: { createdAt: "desc" }, select: { id: true, fullName: true } }),
+        : phone
+          ? tx.lead.findFirst({ where: { tenantId, ...notDeleted, OR: [{ phone }, { whatsapp: phone }] }, orderBy: { createdAt: "desc" }, select: { id: true, fullName: true } })
+          : null,
     ]);
 
     let createdConversation = false;
@@ -178,7 +301,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
         data: {
           tenantId,
           channel: msg.channel,
-          externalId: msg.conversationExternalId ?? null,
+          externalId: threadKey,
           patientId: patient?.id ?? null,
           leadId: lead?.id ?? null,
           contactName: msg.name ?? patient?.fullName ?? lead?.fullName ?? null,
@@ -200,6 +323,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
         author: "PATIENT",
         delivery: "DELIVERED",
         externalId: msg.externalId ?? null,
+        meta: msg.meta ? (msg.meta as Prisma.InputJsonValue) : undefined,
         deliveredAt: now,
         createdAt: now,
       },
@@ -229,7 +353,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
         leadId: conversation.leadId ?? lead?.id ?? null,
         contactName: conversation.contactName ?? msg.name ?? null,
         contactPhone: conversation.contactPhone ?? phone,
-        externalId: conversation.externalId ?? msg.conversationExternalId ?? null,
+        externalId: conversation.externalId ?? threadKey,
         updatedAt: now,
       },
     });
@@ -247,15 +371,17 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
     // Attribution stays honest: a WhatsApp message counts as the ad only when it carries
     // the ad's referral; without one the desk sets the real source when they learn it.
     const source: LeadSourceKey = campaign?.source ?? (msg.channel === "WHATSAPP" ? (msg.ref ? "CLICK_TO_WHATSAPP_AD" : "OTHER") : channelToSource(msg.channel));
+    const channelWord = msg.channel === "WHATSAPP" ? "WhatsApp" : metaDm ? META_DM_LABELS[metaDm] : msg.channel.toLowerCase().replace("_", " ");
     const created = await createLead(
       tenantId,
       {
-        fullName: msg.name?.trim() || phone,
-        phone,
+        // A Messenger / Instagram sender has no number and, from the webhook, no name: a placeholder the desk renames.
+        fullName: msg.name?.trim() || anonymousName,
+        phone: phone ?? undefined,
         source,
         campaignId: campaign?.id,
         conversationId: conversation.id,
-        notes: `Opened from an inbound ${msg.channel === "WHATSAPP" ? "WhatsApp" : msg.channel.toLowerCase().replace("_", " ")} message${msg.channel === "WHATSAPP" && !msg.ref ? " (no ad referral)" : ""}.`,
+        notes: `Opened from an inbound ${channelWord} message${msg.channel === "WHATSAPP" && !msg.ref ? " (no ad referral)" : ""}.`,
       },
       {},
       { via: "webhook" },
@@ -286,7 +412,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
 
   // Awaited so the desk is told before the webhook is answered; a failure is logged, never fatal.
   if (!settled) {
-    const displayName = patient?.fullName ?? lead?.fullName ?? msg.name ?? phone;
+    const displayName = patient?.fullName ?? lead?.fullName ?? msg.name ?? anonymousName;
     try {
       await notify(tenantId, {
         kind: "MESSAGE_INBOUND",
@@ -304,7 +430,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
   }
 
   try {
-    await db.channelIntegration.updateMany({ where: { tenantId, channel: msg.channel }, data: { lastInboundAt: now } });
+    await db.channelIntegration.updateMany({ where: { tenantId, channel: integrationChannelFor(msg.channel) }, data: { lastInboundAt: now } });
   } catch (err) {
     console.error("[messaging] could not stamp lastInboundAt", err);
   }
@@ -315,7 +441,7 @@ export async function handleInbound(tenantId: string, msg: InboundMessage): Prom
       action: "conversation.inbound.open",
       entity: "Conversation",
       entityId: conversation.id,
-      after: { channel: msg.channel, contactPhone: phone, patientId: conversation.patientId, leadId },
+      after: { channel: msg.channel, contactPhone: phone, externalId: conversation.externalId, patientId: conversation.patientId, leadId },
     });
   }
 

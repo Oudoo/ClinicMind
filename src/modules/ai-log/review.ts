@@ -4,11 +4,11 @@ import { zonedParts, zonedTimeToUtc } from "@/lib/time";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import { ruleLabel } from "@/modules/consultations/safety/labels";
 import { notify } from "@/modules/notifications/service";
-import { QUESTION_KIND_LABEL, QUESTION_KINDS, REVIEW_HOUR, type QuestionKind } from "./constants";
+import { QUESTION_KIND_LABEL, QUESTION_KINDS, REVIEW_HOUR, SOURCE_KINDS, type QuestionKind } from "./constants";
 
 /**
  * The owner's monthly review of the clinic's AI:
- * the questions asked of the evidence panel and the assistant in a month,
+ * the questions asked of the evidence panel, the literature search and the assistant in a month,
  * answered from sources or records or not, how the doctors rated the
  * answers (and what they said about the poor ones), the questions nothing
  * answered (sources the library may need), the sources cited most, what was
@@ -96,9 +96,11 @@ const titlesOf = (citations: unknown): string[] =>
     ? citations.map((c) => (c && typeof c === "object" && typeof (c as { title?: unknown }).title === "string" ? (c as { title: string }).title : null)).filter((t): t is string => Boolean(t))
     : [];
 
-/** The question as asked (the assistant) or as it was sent (the evidence panel: without the patient's name). */
+const fromSources = (kind: string) => (SOURCE_KINDS as readonly string[]).includes(kind);
+
+/** The question as asked (the assistant) or as it was sent (the evidence panel and the literature search: without the patient's name). */
 function questionOf(kind: string, rawPrompt: string, context: unknown): string {
-  if (kind === "evidence") {
+  if (fromSources(kind)) {
     const sent = context && typeof context === "object" ? (context as { question?: unknown }).question : null;
     if (typeof sent === "string") return sent;
     const at = rawPrompt.lastIndexOf("Question: ");
@@ -149,7 +151,7 @@ export async function monthlyReview(tenantId: string, monthKey: string | undefin
       failed: r.status === "FAILED",
       rating: r.feedback[0] ?? null,
       answer: r.generatedOutput ?? "",
-      sources: r.kind === "evidence" ? [...new Set(titlesOf(r.citations))] : [],
+      sources: fromSources(r.kind) ? [...new Set(titlesOf(r.citations))] : [],
     };
   });
 
@@ -164,7 +166,7 @@ export async function monthlyReview(tenantId: string, monthKey: string | undefin
   }
 
   const cited = new Map<string, number>();
-  for (const r of runs.filter((run) => run.kind === "evidence")) for (const title of new Set(titlesOf(r.citations))) cited.set(title, (cited.get(title) ?? 0) + 1);
+  for (const r of runs.filter((run) => fromSources(run.kind))) for (const title of new Set(titlesOf(r.citations))) cited.set(title, (cited.get(title) ?? 0) + 1);
 
   const byRule = new Map<string, number>();
   for (const o of overrides) byRule.set(ruleLabel(o.rule), (byRule.get(ruleLabel(o.rule)) ?? 0) + 1);
@@ -175,8 +177,9 @@ export async function monthlyReview(tenantId: string, monthKey: string | undefin
     months: recentMonths(now, timeZone),
     questions: {
       total: rows.length,
-      evidence: rows.filter((r) => r.base.kind === "evidence").length,
-      assistant: rows.filter((r) => r.base.kind !== "evidence").length,
+      // The literature search counts with the evidence panel: both answer from sources, not records.
+      evidence: rows.filter((r) => fromSources(r.base.kind)).length,
+      assistant: rows.filter((r) => !fromSources(r.base.kind)).length,
       answered: rows.filter((r) => r.answered).length,
       unanswered: rows.filter((r) => !r.answered && !r.failed).length,
       failed: rows.filter((r) => r.failed).length,

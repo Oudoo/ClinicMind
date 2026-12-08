@@ -70,7 +70,7 @@ export function RecordPaymentDialog({
   patient?: PatientOption | null;
   /** The patient's procedures, when the caller already has them; otherwise fetched once a patient is chosen. */
   procedures?: ProcedureChoice[];
-  defaults?: { kind?: PaymentKindValue; amount?: number; procedureId?: string; instalmentPlanId?: string };
+  defaults?: { kind?: PaymentKindValue; amount?: number; procedureId?: string; instalmentPlanId?: string; appointmentId?: string };
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
 }) {
@@ -236,6 +236,7 @@ export function RecordPaymentDialog({
           procedureId: chosenProcedure?.id,
           invoiceId: chosenInvoice?.id,
           instalmentPlanId: chosenPlan?.id,
+          appointmentId: defaults.appointmentId,
           reference: reference.trim() || undefined,
           note: note.trim() || undefined,
         },
@@ -452,7 +453,7 @@ export function RecordPaymentDialog({
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={busy || needsShift}>
+            <Button type="submit" variant={refund ? "danger" : "success"} disabled={busy || needsShift}>
               {busy ? "Saving…" : refund ? "Give the refund" : amount && Number(amount.replace(/[,\s]/g, "")) > 0 ? `Take ${formatNumber(Number(amount.replace(/[,\s]/g, "")))} EGP` : "Take payment"}
             </Button>
           </DialogFooter>

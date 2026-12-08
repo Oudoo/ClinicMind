@@ -99,7 +99,6 @@ export function NewAppointmentDialog({
   // Once the user picks a date, a time or a slot, the form stops moving the start for them.
   const [touched, setTouched] = useState(Boolean(defaultTime));
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
-  const [room, setRoom] = useState("");
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [issues, setIssues] = useState<Record<string, string>>({});
@@ -168,7 +167,7 @@ export function NewAppointmentDialog({
     setSuggestions(null);
     try {
       const res = await apiFetch<FreeSlotsDTO>(
-        freeSlotsUrl({ doctorId: effectiveDoctorId || undefined, room: room.trim() || undefined, date, duration, after: after.toISOString() }),
+        freeSlotsUrl({ doctorId: effectiveDoctorId || undefined, date, duration, after: after.toISOString() }),
       );
       setSuggestions(res.suggestions);
     } catch {
@@ -202,7 +201,6 @@ export function NewAppointmentDialog({
           patientId: patient.id,
           doctorId: effectiveDoctorId,
           kind,
-          room: room.trim() || undefined,
           startsAt: start.toISOString(),
           endsAt: endsAt.toISOString(),
           reason: reason.trim() || undefined,
@@ -339,7 +337,6 @@ export function NewAppointmentDialog({
               <div className="mt-3">
                 <SlotPicker
                   doctorId={effectiveDoctorId}
-                  room={room.trim() || undefined}
                   date={date}
                   durationMinutes={duration}
                   selectedStart={startsAt}
@@ -376,18 +373,15 @@ export function NewAppointmentDialog({
           </div>
 
           <details
-            open={moreOpen || Boolean(issues.room || issues.reason || issues.notes)}
+            open={moreOpen || Boolean(issues.reason || issues.notes)}
             onToggle={(e) => setMoreOpen((e.target as HTMLDetailsElement).open)}
             className="rounded-lg border border-border"
           >
             <summary className="cursor-pointer list-none px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
-              Room, reason and notes
-              {room || reason || notes ? <span className="ml-1 text-xs">({[room ? "room" : null, reason ? "reason" : null, notes ? "notes" : null].filter(Boolean).join(" · ")})</span> : null}
+              Reason and notes
+              {reason || notes ? <span className="ml-1 text-xs">({[reason ? "reason" : null, notes ? "notes" : null].filter(Boolean).join(" · ")})</span> : null}
             </summary>
             <div className="space-y-3 border-t border-border p-3">
-              <Field label="Room" htmlFor={`${id}-room`} hint={issue("room") ?? "Optional"}>
-                <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="e.g. Room 2" />
-              </Field>
               <Field label="Reason" htmlFor={`${id}-reason`} hint={issue("reason") ?? "Optional · shown on the schedule"}>
                 <DictationField multiline={false} onDictated={setReason} disabled={busy}>
                   <Input

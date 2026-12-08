@@ -29,6 +29,8 @@ export interface ConsultationsWorkspaceProps {
   canSign: boolean;
   /** A clinician who may ask the clinic's evidence library from the review. */
   canAskEvidence?: boolean;
+  /** May take a payment for the visit from the consultation (payments:write). */
+  canPay?: boolean;
   userId: string | null;
   /** Consultation to open on load (`?id=`). */
   openId?: string;
@@ -61,7 +63,7 @@ interface Selection {
   nonce: number;
 }
 
-function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, userId, openId, presetPatient, presetAppointment = null, timezone = "Africa/Cairo", defaultFilter = "ALL" }: ConsultationsWorkspaceProps) {
+function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, canPay = false, userId, openId, presetPatient, presetAppointment = null, timezone = "Africa/Cairo", defaultFilter = "ALL" }: ConsultationsWorkspaceProps) {
   const { toast } = useToast();
   const [items, setItems] = useState<ConsultationListItem[]>(initial.consultations);
   const [total, setTotal] = useState(initial.total);
@@ -171,6 +173,8 @@ function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, use
             presetPatient={presetPatient}
             canSign={canSign}
             canAskEvidence={canAskEvidence}
+            canPay={canPay}
+            timezone={timezone}
             userId={userId}
             onChanged={() => void refresh()}
             onClosed={onClosed}

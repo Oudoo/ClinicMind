@@ -16,6 +16,7 @@ import { POST as lostRoute } from "@/app/api/leads/[id]/lost/route";
 import { POST as reopenRoute } from "@/app/api/leads/[id]/reopen/route";
 import { POST as convertRoute } from "@/app/api/leads/[id]/convert/route";
 import { POST as bookRoute } from "@/app/api/leads/[id]/book/route";
+import { POST as newEnquiryRoute } from "@/app/api/leads/[id]/new-enquiry/route";
 import { GET as leadFollowUpsRoute, POST as createFollowUpRoute } from "@/app/api/leads/[id]/follow-ups/route";
 import { GET as followUpsRoute } from "@/app/api/leads/follow-ups/route";
 import { POST as completeRoute } from "@/app/api/leads/follow-ups/[id]/complete/route";
@@ -305,6 +306,25 @@ describe.skipIf(!dbTestsEnabled)("leads", () => {
       expect(foreignDoctor.res.status).toBe(404);
       const backwards = await post("/api/leads/x/book", bookRoute, other.id, { doctorId: doctorA.id, startsAt: endsAt.toISOString(), endsAt: startsAt.toISOString() });
       expect(backwards.res.status).toBe(422);
+    });
+
+    it("starts a new enquiry for another service from a won lead: a NEW lead for the same person, the won one untouched; an unknown service is 422", async () => {
+      const l = await lead({ fullName: "Hair Then Teeth", phone: "01033344455", interests: ["hair-transplant"] });
+      await post("/api/leads/x/stage", stageRoute, l.id, { stage: "WON" });
+      const bad = await post("/api/leads/x/new-enquiry", newEnquiryRoute, l.id, { interest: "not-a-service" });
+      expect(bad.res.status).toBe(422);
+      const { res, json } = await post("/api/leads/x/new-enquiry", newEnquiryRoute, l.id, { interest: "acne" });
+      expect(res.status).toBe(201);
+      expect(json.lead).toMatchObject({ stage: "NEW", fullName: "Hair Then Teeth", phone: "+201033344455", interests: ["acne"] });
+      expect(json.lead.id).not.toBe(l.id);
+      const original = await db.lead.findUniqueOrThrow({ where: { id: l.id } });
+      expect(original.stage).toBe("WON");
+      expect(original.interests).toEqual(["hair-transplant"]);
+      const created = await db.lead.findUniqueOrThrow({ where: { id: json.lead.id } });
+      expect(created.notes).toContain("earlier enquiry won");
+      expect(await db.auditLog.count({ where: { tenantId: a.id, action: "lead.new_enquiry", entityId: created.id } })).toBe(1);
+      expect((await post("/api/leads/x/new-enquiry", newEnquiryRoute, l.id, { interest: "acne" }, doctorCookie)).res.status).toBe(403);
+      expect((await post("/api/leads/x/new-enquiry", newEnquiryRoute, l.id, { interest: "acne" }, ownerBCookie)).res.status).toBe(404);
     });
 
     it("refuses a time in the past before converting, so no patient is left behind", async () => {

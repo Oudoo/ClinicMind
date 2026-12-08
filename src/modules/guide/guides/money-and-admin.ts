@@ -1,15 +1,15 @@
 import type { GuideArticle } from "../types";
 
-/** Billing, accounts, clinic settings and your own account. Labels are the screens' own. */
+/** Money (billing and accounts), clinic settings and your own account. Labels are the screens' own. */
 const TILL = "Reception, nurses and the clinic owner";
 const OWNER = "The clinic owner";
 
 export const MONEY_AND_ADMIN: GuideArticle[] = [
-  // ── Billing ────────────────────────────────────────────────────────────────
+  // ── Money: billing ─────────────────────────────────────────────────────────
   {
     id: "take-payment",
     title: "Take a payment from a patient",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I take a payment?", "record a payment", "the patient paid", "take a deposit", "collect the consultation fee", "إزاي أسجل دفعة؟", "تحصيل فلوس من مريض"],
     keywords: ["pay", "cash", "card", "deposit", "refund", "receipt", "money"],
     start: { href: "/dashboard/patients", label: "Patients" },
@@ -31,7 +31,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "create-invoice",
     title: "Make and send an invoice",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I make an invoice?", "bill the patient", "issue an invoice", "send the invoice on WhatsApp", "إزاي أعمل فاتورة؟"],
     keywords: ["invoice", "bill", "unbilled", "print invoice", "credit note"],
     start: { href: "/dashboard/patients", label: "Patients" },
@@ -52,7 +52,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "open-cash-shift",
     title: "Open my cash drawer shift",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I open the cash drawer?", "start my shift", "opening float", "فتح الخزنة", "افتح الخزنة"],
     keywords: ["drawer", "till", "float", "shift", "cash"],
     start: { href: "/dashboard/finance/cash", label: "Cash drawer" },
@@ -68,7 +68,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "close-cash-drawer",
     title: "Close the cash drawer at the end of the day",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I close the cash drawer?", "end of day count", "cash up", "close my shift", "قفل الخزنة", "اقفل الخزنة", "تقفيل اليوم"],
     keywords: ["drawer", "till", "shift", "sign off the day", "over short", "count"],
     start: { href: "/dashboard/finance/cash", label: "Cash drawer" },
@@ -86,7 +86,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "instalment-plan",
     title: "Set up an instalment plan",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I set up an instalment plan?", "let the patient pay in instalments", "payment plan", "who is overdue on instalments", "تقسيط"],
     keywords: ["instalments", "installments", "plan", "overdue", "remind"],
     start: { href: "/dashboard/patients", label: "Patients" },
@@ -103,7 +103,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "review-not-billed",
     title: "Check work that wasn't billed",
-    area: "Billing",
+    area: "Money",
     asks: ["What wasn't billed today?", "unbilled visits", "mark a visit as free", "زيارات من غير فاتورة"],
     keywords: ["not billed", "unbilled", "no charge", "free"],
     start: { href: "/dashboard/finance/unbilled", label: "Not billed" },
@@ -119,7 +119,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "insurance-claims",
     title: "Send insurance claims and record the answer",
-    area: "Billing",
+    area: "Money",
     asks: ["How do I send insurance claims?", "the insurer paid", "a claim was refused", "مطالبات التأمين"],
     keywords: ["insurance", "payer", "claim", "batch", "cover", "approval"],
     start: { href: "/dashboard/finance/insurance", label: "Insurance" },
@@ -137,11 +137,11 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     related: ["take-payment"],
   },
 
-  // ── Accounts ───────────────────────────────────────────────────────────────
+  // ── Money: accounts ────────────────────────────────────────────────────────
   {
     id: "add-expense",
     title: "Record an expense or a bill",
-    area: "Accounts",
+    area: "Money",
     asks: ["How do I add an expense?", "record a bill", "we paid for supplies", "petty cash out of the drawer", "إضافة مصروف"],
     keywords: ["expense", "expenses", "supplier", "receipt", "bill", "spend"],
     start: { href: "/dashboard/finance/expenses", label: "Expenses" },
@@ -159,7 +159,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "pay-a-bill",
     title: "Pay a supplier bill",
-    area: "Accounts",
+    area: "Money",
     asks: ["How do I pay a bill?", "which bills are due", "pay the supplier", "دفع فاتورة مورد"],
     keywords: ["bill", "supplier", "to pay", "due"],
     start: { href: "/dashboard/finance/expenses?view=due", label: "Expenses → To pay" },
@@ -174,12 +174,12 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "change-price",
     title: "Change a price or add a service",
-    area: "Accounts",
-    asks: ["How do I change a price?", "update the price list", "new price from next month", "add a service to the price list", "تغيير سعر"],
+    area: "Money",
+    asks: ["How do I change a price?", "update the packages", "new price from next month", "add a package to the price list", "تغيير سعر"],
     keywords: ["price list", "prices", "service", "fee", "tariff"],
-    start: { href: "/dashboard/finance/prices", label: "Price list" },
+    start: { href: "/dashboard/settings?tab=packages", label: "Settings → Packages" },
     steps: [
-      { text: "Open Price list and find the item with Search or Category.", href: "/dashboard/finance/prices" },
+      { text: "Open Settings (the gear in the top bar), then Packages, and find the item with Search or Category.", href: "/dashboard/settings?tab=packages" },
       { text: "Click the pencil next to it." },
       { text: "Under Prices, enter the New price (EGP) and From (the day it starts), then click Set price." },
       { text: "For a new service, click Add item instead, fill Code, Name, Category, Price (EGP) and From, and click Add item." },
@@ -190,7 +190,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "see-doctor-pay",
     title: "See and pay doctors' monthly pay",
-    area: "Accounts",
+    area: "Money",
     asks: ["How much do I owe each doctor?", "doctor pay", "doctor commission", "mark a doctor as paid", "مستحقات الدكتور"],
     keywords: ["doctor pay", "commission", "share", "salary", "pay rules", "statement"],
     start: { href: "/dashboard/finance/doctor-pay", label: "Doctor pay" },
@@ -200,14 +200,14 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
       { text: "Once the month is over, click Close, then Close the month." },
       { text: "Click Mark as paid, fill How and Day, and click Mark as paid." },
     ],
-    notes: ["How each doctor is paid is set under Pay rules → Add a rule. A doctor with no rule earns nothing on the statement."],
+    notes: ["How each doctor is paid is set under Settings → Pay rules → Add a rule (a percentage of what is billed or collected, or a fee per session). A doctor with no rule earns nothing on the statement."],
     access: { anyOf: ["finance:read"], who: OWNER },
     related: ["my-pay"],
   },
   {
     id: "my-pay",
     title: "See my own pay statement",
-    area: "Accounts",
+    area: "Money",
     asks: ["How do I see my pay?", "my commission this month", "my statement", "مرتبي", "نسبتي"],
     keywords: ["my pay", "commission", "statement", "earnings"],
     start: { href: "/dashboard/finance/doctor-pay/me", label: "My pay" },
@@ -222,7 +222,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "finance-reports",
     title: "Download a finance report",
-    area: "Accounts",
+    area: "Money",
     asks: ["How do I download a finance report?", "profit and loss", "daily income report", "export to Excel", "تقرير مالي"],
     keywords: ["report", "csv", "excel", "export", "income", "production", "aging"],
     start: { href: "/dashboard/finance/reports", label: "Finance reports" },
@@ -235,16 +235,16 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     access: { anyOf: ["finance:read"], who: OWNER },
   },
 
-  // ── Clinic ─────────────────────────────────────────────────────────────────
+  // ── Settings and reports ───────────────────────────────────────────────────
   {
     id: "invite-staff",
     title: "Invite a staff member",
-    area: "Clinic",
+    area: "Settings",
     asks: ["How do I add a staff member?", "add a user", "invite a doctor", "new receptionist account", "resend an invite", "إضافة موظف"],
     keywords: ["team", "user", "staff", "invite", "role", "clinician", "account"],
     start: { href: "/dashboard/settings?tab=team", label: "Settings → Team" },
     steps: [
-      { text: "Open Settings and the Team tab.", href: "/dashboard/settings?tab=team" },
+      { text: "Open Settings (the gear in the top bar) and the Team tab.", href: "/dashboard/settings?tab=team" },
       { text: "Under Invite a member, fill E-mail, Full name and Role." },
       { text: "Tick Clinician if they may sign clinical notes, then click Send invitation." },
       { text: "Copy the link shown, or let the e-mail arrive. They choose their own password from it." },
@@ -258,7 +258,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "alert-rule",
     title: "Set up an alert rule",
-    area: "Clinic",
+    area: "Reports",
     asks: ["How do I set up an alert?", "alert me when no-shows go up", "notify me if revenue drops", "set a threshold", "تنبيه"],
     keywords: ["alerts", "rule", "threshold", "reports", "notify"],
     start: { href: "/dashboard/reports?tab=alerts", label: "Reports → Alerts" },
@@ -274,12 +274,12 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "audit-log",
     title: "See who did what (audit log)",
-    area: "Clinic",
+    area: "Settings",
     asks: ["How do I see the audit log?", "who changed something", "who deleted a record", "who changed a patient's details", "activity history", "سجل التعديلات"],
     keywords: ["audit", "history", "activity", "log", "changes"],
     start: { href: "/dashboard/audit", label: "Settings → Audit log" },
     steps: [
-      { text: "Open Settings and the Audit log tab.", href: "/dashboard/audit" },
+      { text: "Open Settings (the gear in the top bar) and the Audit log tab.", href: "/dashboard/audit" },
       { text: "Filter by Search, Person, Activity, From and To." },
       { text: "Click Export CSV if you need a copy." },
     ],
@@ -289,12 +289,12 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
   {
     id: "clinic-branding",
     title: "Change the clinic's name, colour or logo",
-    area: "Clinic",
+    area: "Settings",
     asks: ["How do I change the logo?", "change the brand colour", "rename the product", "تغيير اللوجو"],
     keywords: ["branding", "logo", "colour", "color", "accent", "white label", "settings"],
     start: { href: "/dashboard/settings", label: "Settings → Branding" },
     steps: [
-      { text: "Open Settings; Branding is the first tab.", href: "/dashboard/settings" },
+      { text: "Open Settings (the gear in the top bar); Branding is the first tab.", href: "/dashboard/settings" },
       { text: "Fill Product name, Accent colour and Logo URL." },
       { text: "Click Save branding." },
     ],

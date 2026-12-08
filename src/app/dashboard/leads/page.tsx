@@ -115,8 +115,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   return (
     <div className="space-y-6">
       <SectionTitle
-        title="Leads"
-        description="Every enquiry from the ads, Instagram, the website, referrals and the desk, through to a booked consultation."
+        title={tab === "follow-ups" ? "Follow-ups" : "Leads"}
+        description={
+          tab === "follow-ups"
+            ? "The calls and messages promised to leads: due today, overdue, and yours. Each one is done from here, or opened on the lead."
+            : "Every enquiry from the ads, Instagram, the website, referrals and the desk, through to a booked consultation."
+        }
         action={canWrite ? <NewLeadButton options={formOptions} defaultOwnerId={ctx.role === "RECEPTIONIST" ? ctx.userId : null} /> : null}
       />
 

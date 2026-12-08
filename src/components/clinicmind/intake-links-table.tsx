@@ -163,7 +163,7 @@ export function IntakeLinksTable({ links, timezone }: { links: IntakeLinkDTO[]; 
                                 Re-issue
                               </Button>
                             ) : null}
-                            <Button type="button" variant="ghost" size="sm" className="text-danger hover:bg-danger/10" onClick={() => setRevoking(link)} aria-label="Revoke link" title="Revoke link">
+                            <Button type="button" variant="danger-outline" size="sm" onClick={() => setRevoking(link)} aria-label="Revoke link" title="Revoke link">
                               <Ban className="h-4 w-4" />
                             </Button>
                           </>

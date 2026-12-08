@@ -142,7 +142,7 @@ export function FinancePatientPanel({
         description="What was done, what it cost and what is still owed."
         action={
           owing > 0 && canPay ? (
-            <Button size="sm" onClick={() => setDialog({ kind: "payment", amount: owing })}>
+            <Button size="sm" variant="success" onClick={() => setDialog({ kind: "payment", amount: owing })}>
               <Receipt className="h-4 w-4" aria-hidden="true" />
               Take {formatNumber(owing)} EGP
             </Button>
@@ -185,13 +185,13 @@ export function FinancePatientPanel({
             </Button>
           ) : null}
           {canPay ? (
-            <Button size="sm" variant={owing > 0 ? "outline" : "primary"} onClick={() => setDialog({ kind: "payment" })}>
+            <Button size="sm" variant={owing > 0 ? "success-outline" : "success"} onClick={() => setDialog({ kind: "payment" })}>
               <Receipt className="h-4 w-4" aria-hidden="true" />
               {owing > 0 ? "Take another amount" : "Take a payment"}
             </Button>
           ) : null}
           {canVoid && (owing < 0 || (credit ?? 0) > 0) ? (
-            <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "refund" })}>
+            <Button size="sm" variant="danger-outline" onClick={() => setDialog({ kind: "refund" })}>
               <Undo2 className="h-4 w-4" aria-hidden="true" />
               Give a refund
             </Button>
@@ -291,7 +291,7 @@ export function FinancePatientPanel({
                         </>
                       ) : null}
                       {canPay && p.balance > 0 ? (
-                        <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "payment", procedureId: p.id, amount: p.balance })}>
+                        <Button size="sm" variant="success-outline" onClick={() => setDialog({ kind: "payment", procedureId: p.id, amount: p.balance })}>
                           Pay balance
                         </Button>
                       ) : null}

@@ -81,7 +81,7 @@ export function InstalmentPlanList({ plans, patient, timezone, canPay, canRefund
                   <>
                     <PayPlanButton planId={plan.id} patient={patient} owed={next?.owed} timezone={timezone} canRefund={canRefund} />
                     <RemindPlanButton planId={plan.id} patientName={plan.patient.fullName} consent={plan.patient.reminderConsent} />
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setStopping(plan)}>
+                    <Button type="button" size="sm" variant="danger-outline" onClick={() => setStopping(plan)}>
                       <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                       Stop
                     </Button>
@@ -131,7 +131,7 @@ export function PayPlanButton({ planId, patient, owed, timezone, canRefund }: { 
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+      <Button type="button" size="sm" variant="success-outline" onClick={() => setOpen(true)}>
         <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
         Record a payment
       </Button>

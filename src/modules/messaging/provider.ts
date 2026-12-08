@@ -2,7 +2,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { ChannelType, MessageDelivery } from "@prisma/client";
 import { db } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "@/lib/ai/tenant-config";
-import { resolvedUrlProblem } from "./url-guard";
+import { META_DM_LABELS, integrationChannelFor, isMetaDmChannel, metaDmWindowClosed, metaDmWindowClosedReason, type MetaDmChannel } from "./channels";
+import { outboundUrlProblem, resolvedUrlProblem } from "./url-guard";
 
 /**
  * Delivery adapters behind `sendPatientMessage`. The tenant's ChannelIntegration
@@ -10,7 +11,11 @@ import { resolvedUrlProblem } from "./url-guard";
  *
  *   - `whatsapp_cloud` — Meta's WhatsApp Cloud API: POST
  *     graph.facebook.com/v20.0/<phoneNumberId>/messages with the access token
- *     from `WHATSAPP_CLOUD_TOKEN` (server env, never stored per tenant).
+ *     from `WHATSAPP_CLOUD_TOKEN` (server env, never stored per tenant). The
+ *     same connection carries Messenger and Instagram threads: POST
+ *     graph.facebook.com/v21.0/<pageId | instagramAccountId>/messages to the
+ *     sender's page-scoped id with the tenant's Page access token (kept
+ *     encrypted in the config), inside Meta's 24-hour messaging window.
  *   - `inbox_webhook` — the clinic's own inbox: POST the message JSON to the
  *     configured URL, signed with HMAC-SHA256 (`X-ClinicMind-Signature`) under
  *     the integration's secret (no secret, no send). The secret is kept
@@ -31,21 +36,36 @@ export const GRAPH_API_BASE = "https://graph.facebook.com/v20.0";
 export const PROVIDER_TIMEOUT_MS = 10_000;
 /** Meta's error for a free-form message more than 24 hours after the customer's last message. */
 export const WHATSAPP_WINDOW_CLOSED = 131047;
+/** Messenger and Instagram messaging live on a newer Graph API version than the WhatsApp path. */
+export const META_DM_GRAPH_API_BASE = "https://graph.facebook.com/v21.0";
+/** Meta's `code: 10` subcodes for a Messenger / Instagram message outside the 24-hour window. */
+const META_DM_WINDOW_SUBCODES = new Set([2018278, 2534022]);
 
 export interface IntegrationConfig {
   phoneNumberId?: string;
+  /** Messenger: the Facebook Page the clinic answers from (same Meta app as WhatsApp). */
+  pageId?: string;
+  /** AES-256-GCM ciphertext of the Page access token (Messenger and Instagram sends). */
+  pageAccessTokenEncrypted?: string;
+  /** The token's last four characters, shown to owners so they know which token is stored. */
+  pageAccessTokenHint?: string;
+  /** Instagram: the professional account connected to the Page. */
+  instagramAccountId?: string;
   outboundUrl?: string;
   /** AES-256-GCM ciphertext of the webhook secret (lib/ai/tenant-config). */
   secretEncrypted?: string;
 }
 
+const CONFIG_FIELDS = ["phoneNumberId", "pageId", "pageAccessTokenEncrypted", "pageAccessTokenHint", "instagramAccountId", "outboundUrl", "secretEncrypted"] as const satisfies readonly (keyof IntegrationConfig)[];
+
 export function configOf(value: unknown): IntegrationConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const v = value as Record<string, unknown>;
   const out: IntegrationConfig = {};
-  if (typeof v.phoneNumberId === "string" && v.phoneNumberId) out.phoneNumberId = v.phoneNumberId;
-  if (typeof v.outboundUrl === "string" && v.outboundUrl) out.outboundUrl = v.outboundUrl;
-  if (typeof v.secretEncrypted === "string" && v.secretEncrypted) out.secretEncrypted = v.secretEncrypted;
+  for (const key of CONFIG_FIELDS) {
+    const field = v[key];
+    if (typeof field === "string" && field) out[key] = field;
+  }
   return out;
 }
 
@@ -89,6 +109,21 @@ export function integrationSecret(config: IntegrationConfig): string | null {
   }
 }
 
+/** The raw Page access token of a Meta connection, or null when none is stored or it no longer decrypts. */
+export function pageAccessToken(config: IntegrationConfig): string | null {
+  if (!config.pageAccessTokenEncrypted) return null;
+  try {
+    return decryptSecret(config.pageAccessTokenEncrypted);
+  } catch {
+    return null;
+  }
+}
+
+/** Store a Page access token: its ciphertext and a four-character hint, never the token itself. */
+export function storePageAccessToken(config: IntegrationConfig, token: string): IntegrationConfig {
+  return { ...config, pageAccessTokenEncrypted: encryptSecret(token), pageAccessTokenHint: token.slice(-4) };
+}
+
 // ── Delivery ─────────────────────────────────────────────────────────────────
 
 export interface DeliveryRequest {
@@ -96,6 +131,10 @@ export interface DeliveryRequest {
   channel: ChannelType;
   /** Destination phone (E.164) when known. */
   to: string | null;
+  /** The thread's platform-scoped recipient id (Messenger PSID, Instagram IGSID; WhatsApp's wa_id) when known. */
+  recipientId?: string | null;
+  /** When the person last wrote on the thread: Meta's messaging window is counted from it. */
+  lastInboundAt?: Date | null;
   body: string;
   messageId: string;
   conversationId: string;
@@ -132,8 +171,9 @@ function describeFailure(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** The tenant's connection for a channel (Messenger and Instagram ride on the WhatsApp row: one Meta app). */
 export async function getIntegration(tenantId: string, channel: ChannelType) {
-  return db.channelIntegration.findUnique({ where: { tenantId_channel: { tenantId, channel } } });
+  return db.channelIntegration.findUnique({ where: { tenantId_channel: { tenantId, channel: integrationChannelFor(channel) } } });
 }
 
 /** Deliver one outbound message through the tenant's provider for the channel. */
@@ -144,7 +184,11 @@ export async function deliverOutbound(req: DeliveryRequest): Promise<DeliveryRes
   }
   const config = configOf(integration.config);
   const result =
-    integration.provider === "whatsapp_cloud" ? await sendViaWhatsAppCloud(req, config) : await sendViaInboxWebhook(req, config, integration.secretHash);
+    integration.provider === "whatsapp_cloud"
+      ? isMetaDmChannel(req.channel)
+        ? await sendViaMetaDm(req, config, req.channel)
+        : await sendViaWhatsAppCloud(req, config)
+      : await sendViaInboxWebhook(req, config, integration.secretHash);
   if (result.delivery === "SENT") {
     try {
       await db.channelIntegration.update({ where: { id: integration.id }, data: { lastOutboundAt: new Date() } });
@@ -179,6 +223,51 @@ async function sendViaWhatsAppCloud(req: DeliveryRequest, config: IntegrationCon
   }
 }
 
+/** `<base>/<objectId>/<path>` for a Meta object id: digits only, and the strict URL rules hold even for this fixed host. */
+function graphUrl(base: string, objectId: string, path: string): string | null {
+  if (!/^[0-9]{1,40}$/.test(objectId)) return null;
+  const url = `${base}/${objectId}/${path}`;
+  return outboundUrlProblem(url, { strict: true }) ? null : url;
+}
+
+function isMetaDmWindowError(error: { code?: number; error_subcode?: number; message?: string } | undefined): boolean {
+  if (!error) return false;
+  if (error.code === 10 && error.error_subcode !== undefined && META_DM_WINDOW_SUBCODES.has(error.error_subcode)) return true;
+  return /outside (of )?(the )?(allowed|24.hour|messaging) window|24 hours have passed/i.test(error.message ?? "");
+}
+
+/**
+ * Messenger (`/<pageId>/messages`) and Instagram (`/<instagramAccountId>/messages`)
+ * through the Graph API: `{ recipient: { id }, message: { text }, messaging_type:
+ * "RESPONSE" }` with the tenant's Page access token. A reply outside Meta's
+ * 24-hour window is refused here, in plain words, before any call is made.
+ */
+async function sendViaMetaDm(req: DeliveryRequest, config: IntegrationConfig, channel: MetaDmChannel): Promise<DeliveryResult> {
+  const fail = (reason: string): DeliveryResult => ({ delivery: "FAILED", externalId: null, failedReason: reason, provider: "whatsapp_cloud" });
+  const label = META_DM_LABELS[channel];
+  const accountId = channel === "MESSENGER" ? config.pageId : config.instagramAccountId;
+  if (!accountId) return fail(channel === "MESSENGER" ? "Add the Facebook Page ID in Settings → Messaging" : "Add the Instagram account ID in Settings → Messaging");
+  const token = pageAccessToken(config);
+  if (!token) return fail(config.pageAccessTokenEncrypted ? "The Page access token cannot be read; paste it again in Settings → Messaging" : "Add the Page access token in Settings → Messaging");
+  if (!req.recipientId) return fail(`The conversation has no ${label} recipient: the patient has to write first`);
+  if (metaDmWindowClosed(req.lastInboundAt)) return fail(metaDmWindowClosedReason(channel));
+  const url = graphUrl(META_DM_GRAPH_API_BASE, accountId, "messages");
+  if (!url) return fail(`The ${channel === "MESSENGER" ? "Page" : "Instagram account"} ID is not a Meta object id (digits)`);
+  try {
+    const res = await timedFetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ recipient: { id: req.recipientId }, messaging_type: "RESPONSE", message: { text: req.body } }),
+    });
+    const json = (await res.json().catch(() => null)) as { message_id?: string; recipient_id?: string; error?: { message?: string; code?: number; error_subcode?: number } } | null;
+    if (isMetaDmWindowError(json?.error)) return fail(metaDmWindowClosedReason(channel));
+    if (!res.ok) return fail(`HTTP ${res.status}${json?.error?.message ? `: ${json.error.message}` : ""}`);
+    return { delivery: "SENT", externalId: json?.message_id ?? null, failedReason: null, provider: "whatsapp_cloud" };
+  } catch (err) {
+    return fail(describeFailure(err));
+  }
+}
+
 async function sendViaInboxWebhook(req: DeliveryRequest, config: IntegrationConfig, secretHash: string | null): Promise<DeliveryResult> {
   const fail = (reason: string): DeliveryResult => ({ delivery: "FAILED", externalId: null, failedReason: reason, provider: "inbox_webhook" });
   if (!config.outboundUrl) return fail("No outbound URL configured");
@@ -193,6 +282,7 @@ async function sendViaInboxWebhook(req: DeliveryRequest, config: IntegrationConf
     conversationId: req.conversationId,
     channel: req.channel,
     to: req.to,
+    recipientId: req.recipientId ?? null,
     body: req.body,
     sentAt: new Date().toISOString(),
     meta: req.meta ?? {},

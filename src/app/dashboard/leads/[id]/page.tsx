@@ -283,7 +283,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                   <CalendarCheck className="h-4 w-4 text-accent" aria-hidden="true" />
                   {formatDateInTz(lead.consultation.startsAt, timezone, { weekday: "short", day: "2-digit", month: "short", year: "numeric" })} · {formatTimeInTz(lead.consultation.startsAt, timezone)}
                 </p>
-                <p className="text-sm">{lead.consultation.doctor?.fullName ?? "No doctor"}{lead.consultation.room ? ` · ${lead.consultation.room}` : ""}</p>
+                <p className="text-sm">{lead.consultation.doctor?.fullName ?? "No doctor"}</p>
                 <div className="flex items-center justify-between gap-2">
                   <Badge tone={APPOINTMENT_STATUS[lead.consultation.status]?.tone ?? "default"}>{APPOINTMENT_STATUS[lead.consultation.status]?.label ?? lead.consultation.status}</Badge>
                   <Link href={`/dashboard/appointments?view=day&date=${dateKeyInTz(lead.consultation.startsAt, timezone)}`} className="text-xs text-accent hover:underline">

@@ -81,12 +81,12 @@ test.describe("signed-in clinic owner", () => {
       ["Appointments", /appointment/i],
       ["Consultations", /consultation/i],
       ["Lab work", /lab work/i],
-      ["AI Assistant", /assistant/i],
       ["Conversations", /conversation/i],
+      ["Follow-ups", /follow-up/i],
+      ["Reports", /report/i],
       ["Invoices", /invoices/i],
       ["Instalments", /instalments/i],
       ["Insurance", /insurance/i],
-      ["Price list", /price list/i],
       ["Not billed", /not billed/i],
       ["Cash drawer", /cash drawer/i],
       ["Expenses", /expenses/i],
@@ -94,13 +94,24 @@ test.describe("signed-in clinic owner", () => {
       ["Finance reports", /finance reports/i],
       ["Recalls", /recalls/i],
       ["Treatment plans", /treatment plans/i],
-      ["Settings", /settings/i],
     ] as const) {
       await openMenuGroups(page);
       await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label }).first().click();
       await expect(page.getByRole("heading", { level: 2 }).first()).toContainText(pattern);
       await page.screenshot({ path: `e2e/artifacts/${label.toLowerCase().replace(/\s+/g, "-")}.png`, fullPage: true });
     }
+    // Settings is behind the gear in the top bar; the price list is its Packages tab, the pay rules its own tab.
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 2 }).first()).toContainText(/settings/i);
+    for (const [tab, pattern] of [
+      ["Packages", /packages/i],
+      ["Services", /services/i],
+      ["Pay rules", /pay rules/i],
+    ] as const) {
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: tab }).click();
+      await expect(page.getByRole("heading", { name: pattern }).first()).toBeVisible();
+    }
+    await page.screenshot({ path: "e2e/artifacts/settings.png", fullPage: true });
     expect(errors).toEqual([]);
   });
 

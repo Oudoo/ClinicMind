@@ -20,8 +20,8 @@ export function AuthCard({
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10">
       <Link href="/" className="mb-6 flex items-center gap-2.5 rounded-md">
-        {/* Tenant logo from branding, else the default in /public/logo.svg */}
-        <img src={brand?.logoUrl || "/logo.svg"} alt="" width={32} height={32} className="h-8 w-8 rounded-md object-contain" />
+        {/* Tenant logo from branding, else the default in /public/logo.png */}
+        <img src={brand?.logoUrl || "/logo.png"} alt="" width={32} height={32} className="h-8 w-8 rounded-md object-contain" />
         <span className="font-display text-lg font-medium">{name}</span>
       </Link>
       <div className="bento w-full max-w-sm space-y-6 p-6">

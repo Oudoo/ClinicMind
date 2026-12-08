@@ -89,6 +89,7 @@ export default async function AppointmentsPage({
         today: dateKeyInTz(now, timezone),
       }}
       canWrite={can(ctx.role, "appointments:write")}
+      canPay={can(ctx.role, "payments:write")}
       canManage={can(ctx.role, "users:manage")}
       userId={ctx.userId}
     />

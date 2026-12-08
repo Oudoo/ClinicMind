@@ -94,7 +94,7 @@ export function InvoiceActions({ invoice, canCancel, discountLimit = 100 }: { in
           Issue invoice
         </Button>
         {invoice.lines?.length ? <DiscountLineButton invoiceId={invoice.id} lines={invoice.lines} discountOf={invoice.discountOf ?? {}} limit={discountLimit} /> : null}
-        <Button type="button" variant="ghost" onClick={() => setConfirm("discard")} disabled={busy}>
+        <Button type="button" variant="danger-outline" onClick={() => setConfirm("discard")} disabled={busy}>
           <Trash2 className="h-4 w-4" aria-hidden="true" />
           Discard draft
         </Button>
@@ -329,7 +329,7 @@ function WriteOffButton({ invoiceId, number, due }: { invoiceId: string; number:
   const issue = (key: string) => (issues[key] ? <span className="text-danger">{issues[key]}</span> : undefined);
   return (
     <>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)}>
+      <Button type="button" size="sm" variant="danger-outline" onClick={() => setOpen(true)}>
         <Undo2 className="h-4 w-4" aria-hidden="true" />
         Write off
       </Button>
@@ -407,7 +407,7 @@ function CancelInvoiceButton({ invoiceId, number, total }: { invoiceId: string; 
 
   return (
     <>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)}>
+      <Button type="button" size="sm" variant="danger-outline" onClick={() => setOpen(true)}>
         <Ban className="h-4 w-4" aria-hidden="true" />
         Cancel with a credit note
       </Button>

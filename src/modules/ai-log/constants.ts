@@ -4,14 +4,18 @@
  */
 
 /** Runs that answer a clinician's question, and so are rated and reviewed. */
-export const QUESTION_KINDS = ["evidence", "assistant_chat", "assistant_cohort"] as const;
+export const QUESTION_KINDS = ["evidence", "research", "assistant_chat", "assistant_cohort"] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
 
 export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = {
   evidence: "Evidence panel",
+  research: "Literature search",
   assistant_chat: "AI assistant",
   assistant_cohort: "AI assistant (list)",
 };
+
+/** Questions answered from sources (the library, the literature) rather than from the clinic's records. */
+export const SOURCE_KINDS: readonly QuestionKind[] = ["evidence", "research"];
 
 export const FEEDBACK_COMMENT_MAX = 1_000;
 

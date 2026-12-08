@@ -34,7 +34,7 @@ function dayInWords(key: string): string {
 }
 
 /**
- * Move an appointment: new start/end on the clinic clock, doctor and room,
+ * Move an appointment: new start/end on the clinic clock and doctor,
  * with the target day's free slots for the chosen doctor. A 409 lists the
  * bookings in the way, offers the next three free slots and the waitlist; a
  * patient overlap can be kept on purpose. A new time in the past or outside
@@ -65,7 +65,6 @@ export function RescheduleAppointmentDialog({
   const [start, setStart] = useState(() => toLocalInput(new Date(appointment.startsAt), timezone));
   const [end, setEnd] = useState(() => toLocalInput(new Date(appointment.endsAt), timezone));
   const [doctorId, setDoctorId] = useState(appointment.doctorId ?? "");
-  const [room, setRoom] = useState(appointment.room ?? "");
   const [conflict, setConflict] = useState<ConflictInfo | null>(null);
   const [timeRule, setTimeRule] = useState<TimeRuleInfo | null>(null);
   // Owner overrides asked for on purpose; moving the start again drops them.
@@ -112,7 +111,6 @@ export function RescheduleAppointmentDialog({
       const res = await apiFetch<FreeSlotsDTO>(
         freeSlotsUrl({
           doctorId: doctorId || undefined,
-          room: room.trim() || undefined,
           date: dayKey,
           duration: durationMinutes,
           excludeId: appointment.id,
@@ -159,7 +157,6 @@ export function RescheduleAppointmentDialog({
           startsAt: keepsTime ? appointment.startsAt : from.toISOString(),
           endsAt: keepsTime ? appointment.endsAt : to.toISOString(),
           doctorId: doctorId || null,
-          room: room.trim() || null,
           allowWaitlist: Boolean(opts.allowWaitlist),
           allowPatientOverlap: Boolean(opts.allowPatientOverlap),
           ...(allowPast ? { allowPast: true } : {}),
@@ -266,16 +263,12 @@ export function RescheduleAppointmentDialog({
                 )}
               </Select>
             </Field>
-            <Field label="Room" htmlFor={`${id}-room`} hint="Optional">
-              <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="e.g. Room 2" />
-            </Field>
           </div>
 
           <section aria-label="Free slots" className="rounded-lg border border-border p-3">
             <p className="mb-3 text-sm font-medium">Free slots on {dayInWords(dayKey)}</p>
             <SlotPicker
               doctorId={doctorId}
-              room={room.trim() || undefined}
               date={dayKey}
               durationMinutes={durationMinutes}
               excludeId={appointment.id}

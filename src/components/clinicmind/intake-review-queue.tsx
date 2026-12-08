@@ -197,7 +197,7 @@ function SubmissionCard({ submission: s, timezone, treatments }: { submission: I
               <UserRoundSearch className="h-4 w-4" />
               {s.matchedPatient ? "Merge into another…" : "Merge into…"}
             </Button>
-            <Button type="button" variant="ghost" size="sm" className="text-danger hover:bg-danger/10" onClick={() => setRejecting(true)} disabled={busy}>
+            <Button type="button" variant="danger-outline" size="sm" onClick={() => setRejecting(true)} disabled={busy}>
               <XCircle className="h-4 w-4" />
               Reject
             </Button>

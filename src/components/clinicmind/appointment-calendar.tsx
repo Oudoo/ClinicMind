@@ -21,6 +21,7 @@ import { NewAppointmentDialog } from "./appointment-new-dialog";
 import { NoShowDialog } from "./appointment-no-show-dialog";
 import { AppointmentNotesDialog } from "./appointment-notes-dialog";
 import { RescheduleAppointmentDialog } from "./appointment-reschedule-dialog";
+import { RecordPaymentDialog } from "./payment-record-dialog";
 import { describeApiError, describeConfirmation, staffLabel, type StaffOption } from "./appointment-shared";
 import { dayBreakdown, daySummaryText } from "@/modules/appointments/day-summary";
 
@@ -53,6 +54,8 @@ export interface AppointmentCalendarProps {
   doctorId: string;
   nav: { prev: string; next: string; today: string };
   canWrite: boolean;
+  /** May take a payment for a visit (payments:write). */
+  canPay?: boolean;
   /** May remove other people's dictated notes and back-enter or book outside the hours (users:manage). */
   canManage?: boolean;
   userId?: string | null;
@@ -81,6 +84,7 @@ function Calendar({
   doctorId,
   nav,
   canWrite,
+  canPay = false,
   canManage = false,
   userId = null,
 }: AppointmentCalendarProps) {
@@ -91,6 +95,7 @@ function Calendar({
   const [noShowTarget, setNoShowTarget] = useState<AppointmentDTO | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<AppointmentDTO | null>(null);
   const [notesTarget, setNotesTarget] = useState<AppointmentDTO | null>(null);
+  const [payTarget, setPayTarget] = useState<AppointmentDTO | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   // The clock the list is read against: the server's at first, then kept moving on the
@@ -137,6 +142,7 @@ function Calendar({
     onNoShow: setNoShowTarget,
     onReschedule: setRescheduleTarget,
     onNotes: setNotesTarget,
+    ...(canPay ? { onPay: setPayTarget } : {}),
   };
 
   const byDay = new Map<string, AppointmentDTO[]>();
@@ -339,6 +345,23 @@ function Calendar({
             if (!open) setNotesTarget(null);
           }}
           onChanged={() => router.refresh()}
+        />
+      ) : null}
+
+      {payTarget ? (
+        <RecordPaymentDialog
+          key={payTarget.id}
+          timezone={timezone}
+          patient={{ id: payTarget.patientId, fullName: payTarget.patient.fullName }}
+          defaults={{ appointmentId: payTarget.id }}
+          onOpenChange={(open) => {
+            if (!open) setPayTarget(null);
+          }}
+          onDone={() => {
+            setPayTarget(null);
+            toast({ title: `Payment recorded · ${payTarget.patient.fullName}`, tone: "success" });
+            router.refresh();
+          }}
         />
       ) : null}
 

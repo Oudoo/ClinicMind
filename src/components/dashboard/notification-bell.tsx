@@ -101,7 +101,7 @@ export function NotificationBell() {
       const rest = fresh.length - shown.length;
       const raise = (title: string, body: string, tag: string, target: NotificationDTO | null) => {
         try {
-          const note = new Notification(title, { body, tag, icon: "/logo.svg" });
+          const note = new Notification(title, { body, tag, icon: "/logo.png" });
           note.onclick = () => {
             window.focus();
             note.close();

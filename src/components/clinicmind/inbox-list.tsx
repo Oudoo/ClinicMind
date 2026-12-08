@@ -30,7 +30,7 @@ export function InboxList({
   if (!rows.length) {
     return (
       <div className="p-4">
-        <EmptyState title={filtered ? "No conversations match" : "Inbox zero"} hint={filtered ? "Try another queue, channel or search." : "New WhatsApp, web chat and SMS messages land here."} />
+        <EmptyState title={filtered ? "No conversations match" : "Inbox zero"} hint={filtered ? "Try another queue, channel or search." : "New WhatsApp, Messenger, Instagram, web chat and SMS messages land here."} />
       </div>
     );
   }

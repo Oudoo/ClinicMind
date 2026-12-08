@@ -18,9 +18,10 @@ const PROVIDER_LABELS: Record<IntegrationStatusDTO["provider"], string> = {
 
 /**
  * Settings → Messaging: how inbox replies reach patients (WhatsApp Cloud API,
- * the clinic's inbox webhook, or logged on the record), the signed inbound
- * webhook, a test send, and the reply templates. Owners (tenant:manage)
- * change it; everyone else sees the status. Server component.
+ * Messenger and Instagram through the same Meta app, the clinic's inbox
+ * webhook, or logged on the record), the signed inbound webhook, a test send,
+ * and the reply templates. Owners (tenant:manage) change it; everyone else
+ * sees the status. Server component.
  */
 export async function MessagingIntegrationCard({ tenantId, role }: { tenantId: string; userId: string | null; role: UserRole }) {
   if (!can(role, "conversations:read")) return null;
@@ -39,7 +40,7 @@ export async function MessagingIntegrationCard({ tenantId, role }: { tenantId: s
     <Card className="space-y-5">
       <SectionTitle
         title="Messaging & WhatsApp"
-        description="How replies from the reception inbox reach patients, how patients' messages reach the inbox, and the reply templates."
+        description="How replies from the reception inbox reach patients on WhatsApp, Messenger and Instagram, how patients' messages reach the inbox, and the reply templates."
         action={<Badge tone={live ? "success" : "warning"}>{live ? "connected" : "logged only"}</Badge>}
       />
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
@@ -48,6 +49,14 @@ export async function MessagingIntegrationCard({ tenantId, role }: { tenantId: s
         <Row label="Last inbound" value={when(status.lastInboundAt)} />
         <Row label="Last outbound" value={when(status.lastOutboundAt)} />
         {status.provider === "whatsapp_cloud" ? <Row label="Phone number id" value={<span className="font-mono text-xs">{status.phoneNumberId ?? "—"}</span>} /> : null}
+        {status.provider === "whatsapp_cloud" ? <Row label="Messenger Page ID" value={<span className="font-mono text-xs">{status.pageId ?? "—"}</span>} /> : null}
+        {status.provider === "whatsapp_cloud" ? <Row label="Instagram account ID" value={<span className="font-mono text-xs">{status.instagramAccountId ?? "—"}</span>} /> : null}
+        {status.provider === "whatsapp_cloud" ? (
+          <Row
+            label="Page access token"
+            value={status.pageAccessTokenSet ? <Badge tone="success">set{status.pageAccessTokenHint ? ` (${status.pageAccessTokenHint})` : ""}</Badge> : <span className="text-muted-foreground">not set</span>}
+          />
+        ) : null}
         {status.provider === "inbox_webhook" ? <Row label="Outbound URL" value={<span className="break-all font-mono text-xs">{status.outboundUrl ?? "—"}</span>} /> : null}
         <Row label="Webhook secret" value={status.hasSecret ? <span className="tabular-nums text-xs">{status.secretPrefix}…</span> : <span className="text-muted-foreground">not generated</span>} />
       </dl>

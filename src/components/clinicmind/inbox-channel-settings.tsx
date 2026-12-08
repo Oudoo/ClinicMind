@@ -20,7 +20,7 @@ type Provider = IntegrationStatusDTO["provider"];
 
 const PROVIDERS: { value: Provider; title: string; text: string }[] = [
   { value: "manual", title: "Manual", text: "Replies are logged on the record only; send them from the clinic phone (wa.me)." },
-  { value: "whatsapp_cloud", title: "WhatsApp Cloud API", text: "Meta's API sends from the clinic's WhatsApp Business number." },
+  { value: "whatsapp_cloud", title: "WhatsApp Cloud API", text: "Meta's API sends from the clinic's WhatsApp Business number; the same app can carry Messenger and Instagram." },
   { value: "inbox_webhook", title: "Inbox webhook", text: "Each reply is POSTed, signed, to the clinic's own inbox system." },
 ];
 
@@ -56,6 +56,11 @@ export function InboxChannelSettings({ status }: { status: IntegrationStatusDTO 
   const { toast } = useToast();
   const [provider, setProvider] = useState<Provider>(status.provider);
   const [phoneNumberId, setPhoneNumberId] = useState(status.phoneNumberId ?? "");
+  const [pageId, setPageId] = useState(status.pageId ?? "");
+  const [instagramAccountId, setInstagramAccountId] = useState(status.instagramAccountId ?? "");
+  // Write-only: the stored token never comes back; blank keeps it, a new value replaces it, the checkbox removes it.
+  const [pageAccessToken, setPageAccessToken] = useState("");
+  const [removeToken, setRemoveToken] = useState(false);
   const [outboundUrl, setOutboundUrl] = useState(status.outboundUrl ?? "");
   const [enabled, setEnabled] = useState(status.provider === "manual" ? true : status.enabled);
   const [issues, setIssues] = useState<Record<string, string>>({});
@@ -76,8 +81,16 @@ export function InboxChannelSettings({ status }: { status: IntegrationStatusDTO 
     try {
       await apiFetch("/api/messaging/integration", {
         method: "PATCH",
-        body: { provider, phoneNumberId, outboundUrl, ...(provider === "manual" ? {} : { enabled }) },
+        body: {
+          provider,
+          phoneNumberId,
+          outboundUrl,
+          ...(provider === "whatsapp_cloud" ? { pageId, instagramAccountId, pageAccessToken: removeToken ? null : pageAccessToken } : {}),
+          ...(provider === "manual" ? {} : { enabled }),
+        },
       });
+      setPageAccessToken("");
+      setRemoveToken(false);
       toast({ title: "Connection saved", tone: "success" });
       router.refresh();
     } catch (err) {
@@ -145,6 +158,51 @@ export function InboxChannelSettings({ status }: { status: IntegrationStatusDTO 
               <EnvFlag ok={status.env.whatsappAppSecretSet} label="WHATSAPP_APP_SECRET" hint="Meta's signed deliveries to the inbound URL are refused without it." />
               <EnvFlag ok={status.env.whatsappVerifyTokenSet} label="WHATSAPP_VERIFY_TOKEN" hint="needed once, when Meta verifies the inbound URL." />
             </ul>
+            <fieldset className="space-y-3 rounded-lg border border-dashed border-border p-3">
+              <legend className="px-1 text-xs font-medium">Messenger &amp; Instagram (optional, same Meta app)</legend>
+              <p className="text-xs text-muted-foreground">
+                Meta delivers the Page's and the Instagram account's messages to the inbound URL below, signed with the same app secret and verified with the same verify token: in the app's
+                Webhooks, subscribe the Page and the Instagram account to <span className="tabular-nums">messages</span>. Replies are accepted within 24 hours of the patient's last message.
+              </p>
+              <Field label="Facebook Page ID" htmlFor={`${id}-page`} hint={issues.pageId ? <span className="text-danger">{issues.pageId}</span> : "Meta Business Suite → Settings → Business assets → Pages → the Page → Page ID (digits)."}>
+                <Input id={`${id}-page`} inputMode="numeric" value={pageId} onChange={(e) => setPageId(e.target.value)} className="font-mono sm:max-w-xs" />
+              </Field>
+              <Field
+                label="Page access token"
+                htmlFor={`${id}-token`}
+                hint={
+                  issues.pageAccessToken ? (
+                    <span className="text-danger">{issues.pageAccessToken}</span>
+                  ) : (
+                    `Meta for Developers → the app → Messenger → API settings → Generate token for the Page (pages_messaging, instagram_manage_messages).${status.pageAccessTokenSet ? ` A token ending ${status.pageAccessTokenHint ?? "…"} is stored; paste a new one to replace it.` : ""}`
+                  )
+                }
+              >
+                <Input
+                  id={`${id}-token`}
+                  type="password"
+                  autoComplete="off"
+                  value={pageAccessToken}
+                  onChange={(e) => setPageAccessToken(e.target.value)}
+                  placeholder={status.pageAccessTokenSet ? "•••••••• stored (write-only)" : "EAAG…"}
+                  disabled={removeToken}
+                  className="font-mono"
+                />
+              </Field>
+              {status.pageAccessTokenSet ? (
+                <label className="flex items-center gap-2 text-xs">
+                  <Checkbox checked={removeToken} onChange={(e) => setRemoveToken(e.target.checked)} />
+                  Remove the stored token (Messenger and Instagram replies stop until a new one is saved)
+                </label>
+              ) : null}
+              <Field
+                label="Instagram account ID"
+                htmlFor={`${id}-ig`}
+                hint={issues.instagramAccountId ? <span className="text-danger">{issues.instagramAccountId}</span> : "Meta Business Suite → Settings → Business assets → Instagram accounts → the account → ID (digits); it must be connected to the Page above."}
+              >
+                <Input id={`${id}-ig`} inputMode="numeric" value={instagramAccountId} onChange={(e) => setInstagramAccountId(e.target.value)} className="font-mono sm:max-w-xs" />
+              </Field>
+            </fieldset>
           </div>
         ) : null}
         {provider === "inbox_webhook" ? (
@@ -168,7 +226,7 @@ export function InboxChannelSettings({ status }: { status: IntegrationStatusDTO 
       <section className="space-y-3 rounded-lg border border-border p-4" aria-label="Inbound webhook">
         <p className="text-sm font-medium">Inbound webhook</p>
         <p className="text-xs text-muted-foreground">
-          Patients' messages arrive here. The clinic's inbox signs each POST with the secret (HMAC-SHA256 of the raw body, hex, in <span className="tabular-nums">X-ClinicMind-Signature</span>); WhatsApp Cloud signs with Meta's app secret.
+          Patients' messages arrive here. The clinic's inbox signs each POST with the secret (HMAC-SHA256 of the raw body, hex, in <span className="tabular-nums">X-ClinicMind-Signature</span>); WhatsApp Cloud, Messenger and Instagram deliveries are signed with Meta's app secret and verified once with the verify token.
         </p>
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 font-mono text-xs" title={status.inboundUrl}>

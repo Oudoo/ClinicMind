@@ -8,7 +8,7 @@ import type { Permission } from "@/lib/auth/rbac";
  * answer by a model that may only use the guides it is given.
  */
 
-export const GUIDE_AREAS = ["Front desk", "Clinical", "Billing", "Accounts", "Clinic", "Your account"] as const;
+export const GUIDE_AREAS = ["Front desk", "Clinical", "Money", "Reports", "Settings", "Your account"] as const;
 export type GuideArea = (typeof GUIDE_AREAS)[number];
 
 export interface GuideStep {

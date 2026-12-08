@@ -47,7 +47,6 @@ export function LeadBookDialog({
   const [date, setDate] = useState(() => dateKeyInTz(new Date(), timezone));
   const [duration, setDuration] = useState(30);
   const [time, setTime] = useState("");
-  const [room, setRoom] = useState("");
   const [reason, setReason] = useState(defaultReason);
   const [slots, setSlots] = useState<{ key: string; data: FreeSlotsResponse | null; error: string | null } | null>(null);
   const [reload, setReload] = useState(0);
@@ -86,7 +85,7 @@ export function LeadBookDialog({
     try {
       await apiFetch(`/api/leads/${lead.id}/book`, {
         method: "POST",
-        body: { doctorId, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + duration * 60_000).toISOString(), room, reason },
+        body: { doctorId, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + duration * 60_000).toISOString(), reason },
       });
       toast({
         title: `Consultation booked for ${lead.fullName}`,
@@ -184,9 +183,6 @@ export function LeadBookDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Start" htmlFor={`${id}-time`} hint={hint("startsAt", "Or type a time")}>
               <Input id={`${id}-time`} type="time" step={900} value={time} onChange={(e) => setTime(e.target.value)} aria-invalid={issues.startsAt ? true : undefined} />
-            </Field>
-            <Field label="Room" htmlFor={`${id}-room`} hint={hint("room", "Optional")}>
-              <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="Room 1" />
             </Field>
             <Field label="Reason" htmlFor={`${id}-reason`} hint={hint("reason")}>
               <DictationField multiline={false} onDictated={setReason} disabled={busy}>

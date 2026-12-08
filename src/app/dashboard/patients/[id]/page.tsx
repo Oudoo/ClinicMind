@@ -66,7 +66,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   // `?tab=account` opens a tab (from the finance reports); anything else, the overview.
-  const asked = (await searchParams).tab;
+  const sp = await searchParams;
+  const asked = sp.pay ? "procedures" : sp.tab;
   const ctx = await actingContext();
   if (!ctx) return null;
 
@@ -209,11 +210,16 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </div>
       </Card>
 
-      <Tabs defaultValue={asked === "account" && seesAccounts ? "account" : asked === "timeline" || asked === "visits" || asked === "documents" ? asked : "overview"}>
+      <Tabs
+        defaultValue={
+          asked === "account" && seesAccounts ? "account" : asked === "timeline" || asked === "visits" || asked === "documents" || asked === "procedures" ? asked : "overview"
+        }
+      >
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="timeline">Timeline</TabsTrigger>
           <TabsTrigger value="visits">Visits &amp; consultations</TabsTrigger>
+          <TabsTrigger value="procedures">Procedures &amp; payments</TabsTrigger>
           {seesAccounts ? <TabsTrigger value="account">Account</TabsTrigger> : null}
           <TabsTrigger value="documents">Documents</TabsTrigger>
         </TabsList>
@@ -234,7 +240,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   </div>
                   <ul className="mt-2 divide-y divide-border">
                     {upcoming.map((a) => {
-                      const where = [a.doctor?.fullName ?? a.doctor?.email, a.clinic?.name, a.room ? `Room ${a.room}` : null].filter(Boolean);
+                      const where = [a.doctor?.fullName ?? a.doctor?.email, a.clinic?.name].filter(Boolean);
                       return (
                         <li key={a.id} className="flex items-start justify-between gap-3 px-5 py-3">
                           <div className="min-w-0">
@@ -304,7 +310,6 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
               <PatientLabCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientConciergeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
-              <PatientFinanceCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientQuotesCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientInstalmentsCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientInsuranceCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
@@ -331,6 +336,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               <PatientIntakeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
             </div>
           </div>
+        </TabsContent>
+
+        {/* What was done and what was paid, with recording a procedure or taking a payment; `?pay=1` lands here. */}
+        <TabsContent value="procedures">
+          <PatientFinanceCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
         </TabsContent>
 
         <TabsContent value="timeline">

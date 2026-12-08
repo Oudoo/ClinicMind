@@ -182,7 +182,7 @@ function ManageViewDialog({ view, query, onClose }: { view: SavedViewDTO; query:
             </div>
           </Field>
           <DialogFooter className="justify-between sm:justify-between">
-            <Button type="button" variant="ghost" className="text-danger hover:bg-danger/10" onClick={() => void run("delete")} disabled={busy !== null}>
+            <Button type="button" variant="danger-outline" onClick={() => void run("delete")} disabled={busy !== null}>
               {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Delete view
             </Button>

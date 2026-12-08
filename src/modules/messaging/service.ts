@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { TenantScopeError, requireTenantPatient, requireTenantUser } from "@/lib/tenant-scope";
 import { zText } from "@/lib/validation";
 import { CHANNELS, OBJECTION_TAGS } from "@/modules/crm/shared";
+import { isMetaDmChannel, metaDmContactName } from "./channels";
 import {
   CONVERSATION_STATUSES,
   INBOX_FILTERS,
@@ -87,8 +88,18 @@ async function userNames(tenantId: string, ids: readonly (string | null | undefi
   return new Map(users.map((u) => [u.id, { id: u.id, fullName: u.fullName ?? u.email }]));
 }
 
-function displayNameOf(row: { patient: { fullName: string } | null; lead: { fullName: string } | null; contactName: string | null; contactPhone: string | null }): string {
-  return row.patient?.fullName ?? row.lead?.fullName ?? row.contactName ?? row.contactPhone ?? "Unknown contact";
+function displayNameOf(row: {
+  channel: ChannelType;
+  externalId: string | null;
+  patient: { fullName: string } | null;
+  lead: { fullName: string } | null;
+  contactName: string | null;
+  contactPhone: string | null;
+}): string {
+  const named = row.patient?.fullName ?? row.lead?.fullName ?? row.contactName ?? row.contactPhone;
+  if (named) return named;
+  // A Messenger / Instagram sender arrives with an id and no name: the platform, and enough of the id to tell threads apart.
+  return isMetaDmChannel(row.channel) ? metaDmContactName(row.channel, row.externalId ?? "") : "Unknown contact";
 }
 
 function toRow(row: ConversationRow, unread: number, staff: Map<string, { id: string; fullName: string }>): ConversationRowDTO {
@@ -198,6 +209,8 @@ export const MAX_THREAD_MESSAGES = 300;
 export async function deliveryModeFor(tenantId: string, channel: ChannelType): Promise<DeliveryModeKey> {
   const integration = await getIntegration(tenantId, channel).catch(() => null);
   if (!integration?.enabled || !isProvider(integration.provider) || integration.provider === "manual") return "logged";
+  // Messenger and Instagram threads answer through the Meta connection (the WhatsApp Cloud row).
+  if (integration.provider === "whatsapp_cloud" && isMetaDmChannel(channel)) return channel === "MESSENGER" ? "messenger" : "instagram";
   return integration.provider;
 }
 

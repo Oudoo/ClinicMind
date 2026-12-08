@@ -81,9 +81,8 @@ export function PatientHeaderActions({
       </Button>
       <Button
         type="button"
-        variant="ghost"
+        variant="danger-outline"
         size="sm"
-        className="text-danger hover:bg-danger/10"
         onClick={() => setConfirming(true)}
       >
         <Archive className="h-4 w-4" />

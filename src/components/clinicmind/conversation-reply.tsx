@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import { DictationField } from "@/components/clinicmind/dictate-field";
 import { apiFetch, fieldErrors } from "@/lib/http";
 import { waMeLink } from "@/modules/crm/shared";
+import { isMetaDmChannel, metaDmWindowClosed, metaDmWindowClosedReason } from "@/modules/messaging/channels";
 import { DELIVERY_MODE_LABELS, WHATSAPP_WINDOW_HOURS, type ConversationThreadDTO, type DeliveryKey, type TemplateDTO } from "@/modules/messaging/dto";
 import { renderTemplate, unfilledPlaceholders } from "@/modules/messaging/placeholders";
 import { crmErrorMessage } from "./lead-shared";
@@ -38,6 +39,9 @@ export function ConversationReply({ conversation, templates, now }: { conversati
     conversation.deliveryMode === "whatsapp_cloud" &&
     conversation.channel === "WHATSAPP" &&
     (!conversation.lastInboundAt || now.getTime() - new Date(conversation.lastInboundAt).getTime() > WHATSAPP_WINDOW_HOURS * 3_600_000);
+  // Messenger / Instagram: Meta refuses a reply more than 24 h after the patient's last message, and so does the server.
+  const metaDm = isMetaDmChannel(conversation.channel) && (conversation.deliveryMode === "messenger" || conversation.deliveryMode === "instagram") ? conversation.channel : null;
+  const metaWindowClosed = metaDm !== null && metaDmWindowClosed(conversation.lastInboundAt, now);
 
   // The thread's language first, then the rest, grouped by category.
   const groups = useMemo(() => {
@@ -142,6 +146,12 @@ export function ConversationReply({ conversation, templates, now }: { conversati
         <p className="flex items-center gap-1.5 text-xs text-warning">
           <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
           More than {WHATSAPP_WINDOW_HOURS} h since the patient last wrote: WhatsApp may refuse a free-form reply until they write again.
+        </p>
+      ) : null}
+      {metaDm && metaWindowClosed ? (
+        <p className="flex items-center gap-1.5 text-xs text-warning">
+          <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+          {metaDmWindowClosedReason(metaDm)}. Longer than that has passed: a reply is kept on the record but refused until they write again.
         </p>
       ) : null}
       {error ? (

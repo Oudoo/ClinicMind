@@ -92,6 +92,7 @@ export default async function ConsultationsPage({
         pendingCount={pending}
         canSign={canSignClinical(ctx)}
         canAskEvidence={canAskEvidence(ctx)}
+        canPay={can(ctx.role, "payments:write")}
         userId={ctx.userId}
         openId={id}
         presetPatient={presetPatient}
