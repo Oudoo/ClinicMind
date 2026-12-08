@@ -62,6 +62,7 @@ export function ConsultationPanel(props: ConsultationPanelProps) {
           patient={consultation.patient}
           draft={consultation.extraction}
           draftSummary={consultation.summary ?? ""}
+          transcript={consultation.transcript}
           appointment={null}
           empty={isExtractionEmpty(consultation.extraction)}
           canDiscard
@@ -87,7 +88,7 @@ export function ConsultationPanel(props: ConsultationPanelProps) {
 
 // ── Capture ──────────────────────────────────────────────────────────────────
 
-function CaptureForm({ presetPatient, canSign, canAskEvidence, onChanged, onClosed, onNew, onOpen }: ConsultationPanelProps) {
+function CaptureForm({ presetPatient, canSign, canAskEvidence, userId, onChanged, onClosed, onNew, onOpen }: ConsultationPanelProps) {
   const { toast } = useToast();
   const [patient, setPatient] = useState<PatientOption | null>(presetPatient);
   const [appointment, setAppointment] = useState<AppointmentOption | null>(null);
@@ -151,6 +152,7 @@ function CaptureForm({ presetPatient, canSign, canAskEvidence, onChanged, onClos
         patient={extracted.patient}
         draft={extracted.result.extraction}
         draftSummary={extracted.result.summary}
+        transcript={transcript.trim()}
         appointment={extracted.appointment}
         empty={extracted.result.empty}
         canDiscard
@@ -167,6 +169,7 @@ function CaptureForm({ presetPatient, canSign, canAskEvidence, onChanged, onClos
       <SectionTitle title="New consultation" description="Pick the patient, dictate or paste the transcript, then extract a draft to review and sign." />
 
       <PatientPicker
+        todayDoctorId={canSign ? userId : null}
         value={patient}
         onChange={(next) => {
           setPatient(next);
@@ -313,7 +316,7 @@ function ConsultationReadOnly({
       <SectionTitle
         title={status === "SIGNED" ? "Signed consultation" : status === "DISCARDED" ? "Discarded draft" : "Draft awaiting review"}
         description={`${patient.fullName} · captured ${formatDate(consultation.createdAt)} ${formatTime(consultation.createdAt)} by ${capturedBy}`}
-        action={<ConsultationStatusBadge status={status} />}
+        action={<ConsultationStatusBadge status={status} signedAt={consultation.reviewedAt} signedBy={consultation.reviewedBy?.fullName} />}
       />
 
       {outcome ? <p className="text-sm text-muted-foreground">{outcome}</p> : null}

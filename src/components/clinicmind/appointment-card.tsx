@@ -154,7 +154,7 @@ export function AppointmentCard({
         <div className="flex flex-wrap items-center gap-2 md:contents">
           <div className="flex flex-wrap items-center gap-1.5 md:shrink-0 md:justify-end">
             {notesBadge}
-            <BalanceChip balance={balance} />
+            <BalanceChip balance={balance} payPatientId={appointment.patientId} />
             {lateBadge}
             <span className="hidden md:inline-flex">{status}</span>
           </div>
@@ -198,7 +198,7 @@ export function AppointmentCard({
       </div>
       {balance != null && balance !== 0 ? (
         <div className="mt-1">
-          <BalanceChip balance={balance} />
+          <BalanceChip balance={balance} payPatientId={appointment.patientId} />
         </div>
       ) : null}
     </article>

@@ -22,6 +22,7 @@ import { NoShowDialog } from "./appointment-no-show-dialog";
 import { AppointmentNotesDialog } from "./appointment-notes-dialog";
 import { RescheduleAppointmentDialog } from "./appointment-reschedule-dialog";
 import { describeApiError, describeConfirmation, staffLabel, type StaffOption } from "./appointment-shared";
+import { dayBreakdown, daySummaryText } from "@/modules/appointments/day-summary";
 
 export type CalendarView = "week" | "day";
 
@@ -30,24 +31,6 @@ export interface CalendarDay {
   key: string;
   /** e.g. "Sat 17 Oct"; today reads "Today 17 Oct". */
   label: string;
-}
-
-/** The day's list in one line, what needs someone first: who is waiting, who is in, what is still to come. */
-function daySummary(list: AppointmentDTO[]): string {
-  const count = (...statuses: AppointmentStatus[]) => list.filter((a) => statuses.includes(a.status)).length;
-  const parts: [number, string][] = [
-    [count("CHECKED_IN"), "waiting in the clinic"],
-    [count("IN_PROGRESS"), "in consultation"],
-    [count("SCHEDULED", "CONFIRMED"), "to come"],
-    [count("COMPLETED"), "done"],
-    [count("NO_SHOW"), count("NO_SHOW") === 1 ? "no-show" : "no-shows"],
-    [count("CANCELLED"), "cancelled"],
-    [count("WAITLISTED"), "on the waitlist"],
-  ];
-  return parts
-    .filter(([n]) => n > 0)
-    .map(([n, label]) => `${n} ${label}`)
-    .join(" · ");
 }
 
 export interface AppointmentCalendarProps {
@@ -192,7 +175,7 @@ function Calendar({
               <ChevronRight className="h-4 w-4" />
             </Link>
           </Button>
-          <h3 className="ml-1 text-sm font-semibold">{rangeLabel}</h3>
+          <h3 className="ml-1 text-sm font-medium">{rangeLabel}</h3>
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -242,7 +225,7 @@ function Calendar({
                   <Link
                     href={href({ view: "day", date: day.key })}
                     aria-current={isToday ? "date" : undefined}
-                    className={cn("truncate text-sm font-medium hover:underline", isToday ? "font-semibold text-accent" : "text-foreground")}
+                    className={cn("truncate text-sm font-medium hover:underline", isToday ? "font-medium text-accent" : "text-foreground")}
                   >
                     {day.label}
                   </Link>
@@ -275,7 +258,7 @@ function Calendar({
       ) : appointments.length ? (
         <Card className="overflow-hidden p-0">
           <p className="border-b border-border px-4 py-2.5 text-sm text-muted-foreground md:px-5" data-testid="day-summary">
-            {daySummary(appointments)}
+            {daySummaryText(dayBreakdown(appointments, now))}
           </p>
           <div className="divide-y divide-border">
             {appointments.map((a) => (

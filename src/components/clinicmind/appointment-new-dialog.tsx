@@ -109,6 +109,7 @@ export function NewAppointmentDialog({
   const [overrides, setOverrides] = useState({ allowPast: false, allowOutsideHours: false });
   const [suggestions, setSuggestions] = useState<SlotSuggestionDTO[] | null>(null);
   const [showSlots, setShowSlots] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The form scrolls inside the dialog and the refusal (with its suggestions) is
@@ -283,8 +284,9 @@ export function NewAppointmentDialog({
             ) : null}
           </div>
 
-          <PatientPicker value={patient} onChange={setPatient} error={issues.patientId} />
+          <PatientPicker value={patient} onChange={setPatient} error={issues.patientId} allowCreate />
 
+          {/* Who and which day first: the free times follow from them. */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Doctor" htmlFor={`${id}-doctor`} hint={issue("doctorId") ?? doctorsError ?? undefined}>
               <Select
@@ -307,18 +309,6 @@ export function NewAppointmentDialog({
                 ))}
               </Select>
             </Field>
-            <Field label="Kind" htmlFor={`${id}-kind`} hint={issue("kind")}>
-              <Select id={`${id}-kind`} value={kind} onChange={(e) => setKind(e.target.value as AppointmentKind)}>
-                {APPOINTMENT_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {KIND_LABEL[k]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <Field label="Date" htmlFor={`${id}-date`} hint={issue("startsAt")}>
               <Input
                 id={`${id}-date`}
@@ -329,21 +319,6 @@ export function NewAppointmentDialog({
                 aria-describedby={`${id}-hours`}
                 required
               />
-            </Field>
-            <Field label="Start" htmlFor={`${id}-time`}>
-              <Input id={`${id}-time`} type="time" step={900} value={time} onChange={(e) => changeTime(e.target.value)} required />
-            </Field>
-            <Field label="Duration" htmlFor={`${id}-duration`} hint={issue("endsAt")}>
-              <Select id={`${id}-duration`} value={String(duration)} onChange={(e) => setDuration(Number(e.target.value))}>
-                {DURATION_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m} min
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Room" htmlFor={`${id}-room`} hint={issue("room") ?? "Optional"}>
-              <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="e.g. Room 2" />
             </Field>
           </div>
           <p id={`${id}-hours`} className="-mt-2 text-xs text-muted-foreground">
@@ -376,33 +351,72 @@ export function NewAppointmentDialog({
             ) : null}
           </section>
 
-          <Field label="Reason" htmlFor={`${id}-reason`} hint={issue("reason") ?? "Optional · shown on the schedule"}>
-            <DictationField multiline={false} onDictated={setReason} disabled={busy}>
-              <Input
-                id={`${id}-reason`}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                maxLength={MAX_REASON_LENGTH}
-                placeholder="e.g. Follow-up, blood pressure check"
-              />
-            </DictationField>
-          </Field>
-          <Field label="Notes" htmlFor={`${id}-notes`} hint={issue("notes") ?? "Optional · for the front desk and the doctor"}>
-            <DictationField onDictated={setNotes} disabled={busy}>
-              <Textarea
-                id={`${id}-notes`}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                maxLength={2000}
-                className="min-h-[4.5rem]"
-              />
-            </DictationField>
-          </Field>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field label="Start" htmlFor={`${id}-time`}>
+              <Input id={`${id}-time`} type="time" step={900} value={time} onChange={(e) => changeTime(e.target.value)} required />
+            </Field>
+            <Field label="Duration" htmlFor={`${id}-duration`} hint={issue("endsAt")}>
+              <Select id={`${id}-duration`} value={String(duration)} onChange={(e) => setDuration(Number(e.target.value))}>
+                {DURATION_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m} min
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Visit" htmlFor={`${id}-kind`} hint={issue("kind")}>
+              <Select id={`${id}-kind`} value={kind} onChange={(e) => setKind(e.target.value as AppointmentKind)}>
+                {APPOINTMENT_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {KIND_LABEL[k]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          <details
+            open={moreOpen || Boolean(issues.room || issues.reason || issues.notes)}
+            onToggle={(e) => setMoreOpen((e.target as HTMLDetailsElement).open)}
+            className="rounded-lg border border-border"
+          >
+            <summary className="cursor-pointer list-none px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
+              Room, reason and notes
+              {room || reason || notes ? <span className="ml-1 text-xs">({[room ? "room" : null, reason ? "reason" : null, notes ? "notes" : null].filter(Boolean).join(" · ")})</span> : null}
+            </summary>
+            <div className="space-y-3 border-t border-border p-3">
+              <Field label="Room" htmlFor={`${id}-room`} hint={issue("room") ?? "Optional"}>
+                <Input id={`${id}-room`} value={room} onChange={(e) => setRoom(e.target.value)} maxLength={60} placeholder="e.g. Room 2" />
+              </Field>
+              <Field label="Reason" htmlFor={`${id}-reason`} hint={issue("reason") ?? "Optional · shown on the schedule"}>
+                <DictationField multiline={false} onDictated={setReason} disabled={busy}>
+                  <Input
+                    id={`${id}-reason`}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    maxLength={MAX_REASON_LENGTH}
+                    placeholder="e.g. Follow-up, blood pressure check"
+                  />
+                </DictationField>
+              </Field>
+              <Field label="Notes" htmlFor={`${id}-notes`} hint={issue("notes") ?? "Optional · for the front desk and the doctor"}>
+                <DictationField onDictated={setNotes} disabled={busy}>
+                  <Textarea
+                    id={`${id}-notes`}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    maxLength={2000}
+                    className="min-h-[4.5rem]"
+                  />
+                </DictationField>
+              </Field>
+            </div>
+          </details>
 
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline" disabled={busy}>
-                Close
+                Cancel
               </Button>
             </DialogClose>
             <Button type="submit" disabled={busy}>

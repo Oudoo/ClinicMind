@@ -8,7 +8,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Recent consultations of the acting tenant, drafts awaiting review first.
- * `?status=` and `?patientId=` filter; `?page=&pageSize=` paginate.
+ * `?status=` and `?patientId=` filter, `?mine=1` keeps the caller's own;
+ * `?page=&pageSize=` paginate.
  */
 export async function GET(req: Request) {
   try {
@@ -23,7 +24,8 @@ export async function GET(req: Request) {
     });
     const { page, pageSize } = parsePaging(params, { pageSize: 25, maxPageSize: 100 });
 
-    return ok(await listConsultations(ctx.tenantId, { ...query, page, pageSize }));
+    const mine = params.get("mine") === "1" && ctx.userId ? ctx.userId : null;
+    return ok(await listConsultations(ctx.tenantId, { ...query, page, pageSize, doctorId: mine }));
   } catch (err) {
     return handleConsultationError(err);
   }

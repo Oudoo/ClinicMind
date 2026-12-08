@@ -44,8 +44,10 @@ export default async function ConsultationsPage({
 
   // The owner reviews everyone's prescribing-safety overrides, a doctor their own.
   const canReviewOverrides = can(ctx.role, "reports:read") && (can(ctx.role, "audit:read") || Boolean(ctx.userId));
+  // A doctor opens on their own consultations (drafts to sign first); the owner and nurses on everyone's.
+  const mineFirst = ctx.role === "DOCTOR" && Boolean(ctx.userId);
   const [initial, pending, patientPreset, appointment, timezone, recentOverrides] = await Promise.all([
-    listConsultations(ctx.tenantId, { page: 1, pageSize: 30 }),
+    listConsultations(ctx.tenantId, { page: 1, pageSize: 30, doctorId: mineFirst ? ctx.userId : null }),
     countPendingReview(ctx.tenantId),
     patientId
       ? db.patient.findFirst({
@@ -85,6 +87,7 @@ export default async function ConsultationsPage({
         }
       />
       <ConsultationsWorkspace
+        defaultFilter={mineFirst ? "MINE" : "ALL"}
         initial={initial}
         pendingCount={pending}
         canSign={canSignClinical(ctx)}

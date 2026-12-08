@@ -18,16 +18,21 @@ export function PatientPicker({
   value,
   onChange,
   disabled = false,
+  todayDoctorId = null,
 }: {
   value: PatientOption | null;
   onChange: (patient: PatientOption | null) => void;
   disabled?: boolean;
+  /** Before anything is typed, suggest today's patients: this doctor's when set, else everyone's. */
+  todayDoctorId?: string | null;
 }) {
   const id = useId();
   const inputId = `${id}-input`;
   const listId = `${id}-list`;
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<PatientOption[]>([]);
+  const [results, setResults] = useState<(PatientOption & { meta?: string })[]>([]);
+  // Nothing typed yet: the list is today's patients, in the order they are booked.
+  const [todayList, setTodayList] = useState(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,11 +47,23 @@ export function PatientPicker({
       setError(null);
       try {
         const q = query.trim();
+        if (!q) {
+          const today = await todaysPatients(todayDoctorId).catch(() => []);
+          if (today.length) {
+            if (!cancelled) {
+              setResults(today);
+              setTodayList(true);
+              setActive(0);
+            }
+            return;
+          }
+        }
         const data = await apiFetch<{ patients: PatientOption[] }>(
           `/api/patients${q ? `?q=${encodeURIComponent(q)}` : ""}`,
         );
         if (!cancelled) {
           setResults(data.patients.slice(0, 20));
+          setTodayList(false);
           setActive(0);
         }
       } catch (err) {
@@ -59,7 +76,7 @@ export function PatientPicker({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, open]);
+  }, [query, open, todayDoctorId]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,6 +165,11 @@ export function PatientPicker({
               <li className="px-3 py-2 text-xs text-muted-foreground">Searching…</li>
             ) : null}
             {error ? <li className="px-3 py-2 text-xs text-danger">{error}</li> : null}
+            {todayList && !query.trim() ? (
+              <li role="presentation" className="px-3 pb-1 pt-2 text-xs text-muted-foreground">
+                {todayDoctorId ? "Today, with you" : "Today"} · or type to search everyone
+              </li>
+            ) : null}
             {!loading && !error && !results.length ? (
               <li className="px-3 py-2 text-xs text-muted-foreground">No patients match.</li>
             ) : null}
@@ -163,8 +185,8 @@ export function PatientPicker({
                   onClick={() => select(patient)}
                 >
                   <span className="truncate font-medium">{patient.fullName}</span>
-                  {patient.phone ? (
-                    <span className="tabular-nums shrink-0 text-xs text-muted-foreground">{patient.phone}</span>
+                  {patient.meta || patient.phone ? (
+                    <span className="tabular-nums shrink-0 text-xs text-muted-foreground">{patient.meta ?? patient.phone}</span>
                   ) : null}
                 </button>
               </li>
@@ -174,4 +196,27 @@ export function PatientPicker({
       </div>
     </Field>
   );
+}
+
+const OPEN_TODAY = new Set(["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED"]);
+
+/** Today's booked patients (this doctor's, or everyone's), once each, in booking order, with their time. */
+async function todaysPatients(doctorId: string | null): Promise<(PatientOption & { meta: string })[]> {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  const qs = new URLSearchParams({ from: start.toISOString(), to: end.toISOString(), ...(doctorId ? { doctorId } : {}) });
+  const data = await apiFetch<{ appointments: { startsAt: string; status: string; patient: { id: string; fullName: string } }[] }>(`/api/appointments?${qs}`);
+  const seen = new Set<string>();
+  return data.appointments
+    .filter((a) => OPEN_TODAY.has(a.status))
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+    .filter((a) => (seen.has(a.patient.id) ? false : (seen.add(a.patient.id), true)))
+    .slice(0, 20)
+    .map((a) => ({
+      id: a.patient.id,
+      fullName: a.patient.fullName,
+      meta: new Date(a.startsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+    }));
 }

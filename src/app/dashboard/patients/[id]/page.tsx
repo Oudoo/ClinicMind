@@ -154,14 +154,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             </span>
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-[1.375rem] font-semibold leading-7 tracking-[-0.02em]">{patient.fullName}</h1>
+                <h1 className="font-display text-[1.375rem] font-medium leading-7 tracking-[-0.02em]">{patient.fullName}</h1>
                 {archived ? (
                   <Badge className="gap-1">
                     <Archive className="h-3 w-3" aria-hidden="true" />
                     Archived
                   </Badge>
                 ) : null}
-                <BalanceChip balance={balance} />
+                <BalanceChip balance={balance} payPatientId={can(ctx.role, "payments:write") && !archived ? patient.id : undefined} />
               </div>
               <p className="text-sm text-muted-foreground">{who}</p>
               <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm tabular-nums">

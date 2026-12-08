@@ -138,8 +138,8 @@ export async function recordPayment(tenantId: string, rawInput: unknown, actor: 
       throw new FinanceError(409, "invalid_state", "the invoice has nothing to pay", { status: invoice.status, action: "paid", message: `Invoice ${invoice.number ?? ""} has nothing left to pay.` });
     }
     // Taken today: into the cashier's open shift, at its branch; entered late for an earlier day: into no shift.
-    // Entered late it says why, and the desk goes only so far back (no role given: an internal call, not limited).
-    const { shiftId, clinicId, lateDay } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, input), { reason: input.note, owner: owner(actor) });
+    // Cash needs an open shift. Entered late it says why, and the desk goes only so far back (no role given: an internal call, not limited).
+    const { shiftId, clinicId, lateDay } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, input), input.method, { reason: input.note, owner: owner(actor) });
     const receipt = clinicId ? await takeNumber(tx, tenantId, clinicId, input.kind === "REFUND" ? "REFUND" : "RECEIPT") : null;
     const payment = await tx.payment.create({
       data: {

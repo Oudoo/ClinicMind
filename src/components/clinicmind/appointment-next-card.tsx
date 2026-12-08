@@ -304,13 +304,13 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
               {hero ? (
                 <Link
                   href={`/dashboard/patients/${a.patientId}`}
-                  className="max-w-full truncate font-display text-2xl font-semibold tracking-[-0.02em] hover:underline"
+                  className="max-w-full truncate font-display text-2xl font-medium tracking-[-0.02em] hover:underline"
                 >
                   {a.patient.fullName}
                 </Link>
               ) : (
                 // On the patient's own record the day is the headline, not their name.
-                <span className="font-display text-2xl font-semibold tracking-[-0.02em]">{dayLabel(start)}</span>
+                <span className="font-display text-2xl font-medium tracking-[-0.02em]">{dayLabel(start)}</span>
               )}
               <span className={cn("text-base font-medium", TIME)}>
                 {formatTimeInTz(start, timezone)}
@@ -327,7 +327,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
                 {countdown.label}
               </span>
               <AppointmentStatusBadge status={a.status} awaitingSince={a.confirmationRequestedAt} />
-              <BalanceChip balance={a.patientBalance} />
+              <BalanceChip balance={a.patientBalance} payPatientId={a.patientId} />
             </div>
             <p className="mt-3 text-sm text-muted-foreground">
               <span className="text-foreground">{a.reason ?? "No reason given"}</span> · {KIND_LABEL[a.kind]} · {a.doctor?.fullName ?? "No doctor"}

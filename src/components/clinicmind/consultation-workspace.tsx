@@ -18,6 +18,7 @@ import type {
 } from "@/modules/consultations/types";
 import { ConsultationList, type ListFilter } from "./consultation-list";
 import { ConsultationPanel } from "./consultation-panel";
+import { confirmLeaveReview } from "./review-guard";
 
 const LIST_PAGE_SIZE = 30;
 
@@ -37,6 +38,8 @@ export interface ConsultationsWorkspaceProps {
   presetAppointment?: AppointmentDTO | null;
   /** The clinic clock, for the times on the dictated notes. */
   timezone?: string;
+  /** The list the page opens on: a doctor's own consultations, everyone else all of them. */
+  defaultFilter?: ListFilter;
 }
 
 /**
@@ -58,11 +61,11 @@ interface Selection {
   nonce: number;
 }
 
-function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, userId, openId, presetPatient, presetAppointment = null, timezone = "Africa/Cairo" }: ConsultationsWorkspaceProps) {
+function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, userId, openId, presetPatient, presetAppointment = null, timezone = "Africa/Cairo", defaultFilter = "ALL" }: ConsultationsWorkspaceProps) {
   const { toast } = useToast();
   const [items, setItems] = useState<ConsultationListItem[]>(initial.consultations);
   const [total, setTotal] = useState(initial.total);
-  const [filter, setFilter] = useState<ListFilter>("ALL");
+  const [filter, setFilter] = useState<ListFilter>(defaultFilter);
   const [listLoading, setListLoading] = useState(false);
   const [selection, setSelection] = useState<Selection>({ id: openId ?? null, nonce: 0 });
   const [detail, setDetail] = useState<ConsultationDetail | null>(null);
@@ -73,7 +76,7 @@ function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, use
     async (status: ListFilter) => {
       setListLoading(true);
       try {
-        const query = `pageSize=${LIST_PAGE_SIZE}${status === "ALL" ? "" : `&status=${status}`}`;
+        const query = `pageSize=${LIST_PAGE_SIZE}${status === "MINE" ? "&mine=1" : status === "ALL" ? "" : `&status=${status}`}`;
         const data = await apiFetch<ConsultationListResponse>(`/api/consultations?${query}`);
         setItems(data.consultations);
         setTotal(data.total);
@@ -118,7 +121,16 @@ function Workspace({ initial, pendingCount, canSign, canAskEvidence = false, use
   }, [selection, toast]);
 
   function select(id: string | null) {
+    // A review with unsigned edits asks first: nothing of it is saved until signing.
+    if (!confirmLeaveReview()) return;
     setSelection({ id, nonce: Date.now() });
+    // Each draft has its own address (`?id=`): a reload or a shared link opens it again.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("patientId");
+    url.searchParams.delete("appointmentId");
+    if (id) url.searchParams.set("id", id);
+    else url.searchParams.delete("id");
+    window.history.replaceState(window.history.state, "", url);
     setDetail(null);
     setDetailLoading(Boolean(id));
     // On phones the panel sits below the list: bring it into view.
