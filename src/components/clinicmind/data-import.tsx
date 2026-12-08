@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Alert, Field } from "@/components/ui/field";
@@ -94,6 +94,7 @@ export function DataImport() {
 function ImportStep({ step }: { step: (typeof STEPS)[number] }) {
   const id = useId();
   const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [check, setCheck] = useState<ImportSummary | null>(null);
   const [result, setResult] = useState<ImportSummary | null>(null);
@@ -106,17 +107,28 @@ function ImportStep({ step }: { step: (typeof STEPS)[number] }) {
     setResult(null);
     setCreateDoctors(false);
     setError(null);
-    if (next && !/\.xlsx$/i.test(next.name)) {
+    const problem = !next
+      ? null
+      : !/\.xlsx$/i.test(next.name)
+        ? "Choose the Excel file (.xlsx) exactly as Dentolize exported it."
+        : next.size > MAX_BYTES
+          ? "The file is over 10 MB. Export a smaller range from Dentolize and import it in parts."
+          : null;
+    if (problem) {
+      // Emptied, so the same file can be chosen again once it is the right one.
+      if (input.current) input.current.value = "";
       setFile(null);
-      setError("Choose the Excel file (.xlsx) exactly as Dentolize exported it.");
-      return;
-    }
-    if (next && next.size > MAX_BYTES) {
-      setFile(null);
-      setError("The file is over 10 MB. Export a smaller range from Dentolize and import it in parts.");
+      setError(problem);
       return;
     }
     setFile(next);
+  }
+
+  /** Back to the start of the step, for the next part of the export. */
+  function another() {
+    if (input.current) input.current.value = "";
+    choose(null);
+    input.current?.focus();
   }
 
   async function run(dryRun: boolean, withDoctors: boolean) {
@@ -152,6 +164,7 @@ function ImportStep({ step }: { step: (typeof STEPS)[number] }) {
       <Field label={step.fileLabel} htmlFor={`${id}-file`}>
         <input
           id={`${id}-file`}
+          ref={input}
           type="file"
           accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           disabled={busy !== null}
@@ -202,6 +215,9 @@ function ImportStep({ step }: { step: (typeof STEPS)[number] }) {
             {result.created === 0 ? `Nothing new: every ${step.one} in this file was already here.` : `${count(result.created, step.one, step.many)} imported.`}
           </Alert>
           <SummaryLines summary={result} one={step.one} many={step.many} />
+          <Button type="button" variant="outline" onClick={another}>
+            Import another file
+          </Button>
         </div>
       ) : null}
     </section>
