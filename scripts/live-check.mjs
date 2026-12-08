@@ -50,14 +50,23 @@ for (const email of ACCOUNTS) {
     if (r.status() >= 500) errors.push(`${r.status()} ${new URL(r.url()).pathname}`);
   });
 
-  await page.goto(`${BASE}/login`);
-  await page.getByLabel(/e-?mail/i).fill(email);
+  const login = await page.goto(`${BASE}/login`, { waitUntil: "networkidle" }).catch(() => null);
+  const emailField = page.getByLabel(/e-?mail/i);
+  if (!(await emailField.waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
+    console.log(`\n${email}: no sign-in form at /login (status ${login?.status() ?? "none"}, now at ${page.url().replace(BASE, "")})`);
+    console.log(`       page says: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);
+    failures += 1;
+    await context.close();
+    continue;
+  }
+  await emailField.fill(email);
   await page.getByLabel(/password/i).fill(PASSWORD);
   await page.getByRole("button", { name: /sign in/i }).click();
   try {
     await page.waitForURL(/\/(dashboard|platform)/, { timeout: 30_000 });
   } catch {
     console.log(`\n${email}: could not sign in (${page.url().replace(BASE, "")})`);
+    console.log(`       page says: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);
     failures += 1;
     await context.close();
     continue;
@@ -65,10 +74,13 @@ for (const email of ACCOUNTS) {
   await page.waitForLoadState("networkidle").catch(() => {});
 
   const menu = page.locator('nav[aria-label="Main"]');
+  await menu.first().waitFor({ state: "attached", timeout: 20_000 }).catch(() => {});
   let paths = [new URL(page.url()).pathname];
   if (await menu.count()) {
     for (const b of await menu.locator('button[aria-expanded="false"]').all()) await b.click();
     paths = [...new Set(await menu.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("/"))))];
+  } else {
+    console.log(`\n${email}: no main menu on ${page.url().replace(BASE, "")}; page says: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);
   }
   console.log(`\n${email}: ${paths.length} pages`);
 
