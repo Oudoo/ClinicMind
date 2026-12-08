@@ -220,6 +220,12 @@ async function main() {
   const timeline: Prisma.TimelineEventCreateManyInput[] = [];
   const todayKey = JSON.stringify(calendarDay(0));
 
+  // Two patients keep nothing booked from a month back: the plans they accept wait on the recall list
+  // (seed/quotes.ts), and with this many bookings every other patient is booked ahead on some days.
+  const byName = [...patients].sort((x, y) => x.fullName.localeCompare(y.fullName));
+  const keptFree = new Set(["fue", "acne"].map((key) => byName.find((p) => p.cond.key === key)?.id));
+  const bookable = patients.filter((p) => !keptFree.has(p.id));
+
   for (let offset = -42; offset <= 21; offset++) {
     const day = calendarDay(offset);
     if (day.weekday === 5) continue; // closed on Fridays
@@ -231,7 +237,7 @@ async function main() {
     const busyUntil = new Map<string, number>();
     const free = (key: string, at: number) => (busyUntil.get(key) ?? 0) <= at;
     for (const slot of chosen) {
-      const patient = pick(patients);
+      const patient = pick(offset >= -31 ? bookable : patients);
       const duration = pick([20, 30, 30, 45, 60]);
       const startsAt = zoned(day.y, day.m, day.d, Math.floor(slot), slot % 1 ? 30 : 0);
       const endsAt = new Date(startsAt.getTime() + duration * 60_000);
