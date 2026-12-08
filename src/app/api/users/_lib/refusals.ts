@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
+import { TeamError, delegationCeiling as ceiling } from "@/modules/team/members";
 
-/**
- * The refusals of the team routes: a machine code, the HTTP status and a
- * sentence an owner can act on.
- */
-function refuse(error: string, status: number, message: string) {
-  return NextResponse.json({ error, message }, { status });
+/** A team refusal as the API answers it: `{ error: <code>, message }` with the refusal's status. */
+function respond(err: TeamError) {
+  return NextResponse.json({ error: err.code, message: err.message, ...(err.code === "not_found" ? { entity: "user" } : {}) }, { status: err.status });
+}
+
+/** HTTP mapping for the team module's refusals; null falls through to `handleApiError`. */
+export function teamErrorResponse(err: unknown): NextResponse | null {
+  return err instanceof TeamError ? respond(err) : null;
 }
 
 /** The actor tried to hand out a clinician mark they do not hold themselves (see `canGrantClinicianMark`). */
 export function delegationCeiling() {
-  return refuse("delegation_ceiling", 403, "Only a clinician can mark an owner, a receptionist or an assistant as a clinician. Ask an owner who is a clinician.");
+  return respond(ceiling());
 }

@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
  * The link comes back to the caller, so for an account that carries the
  * clinician mark the same ceiling applies as when giving the mark (403
  * `delegation_ceiling`): a doctor's or a nurse's invitation any user manager
- * re-issues, anyone else's only a clinician.
+ * re-issues, anyone else's only a clinician. 409 `user_disabled` for a
+ * disabled account.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -32,6 +33,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!user) return NextResponse.json({ error: "not_found" }, { status: 404 });
     if (user.status !== "INVITED" && user.passwordHash) {
       return NextResponse.json({ error: "already_active" }, { status: 409 });
+    }
+    // A link issued now would sit unused until the account is enabled, and then work.
+    if (user.status === "DISABLED") {
+      return NextResponse.json({ error: "user_disabled", message: "This account is disabled. Enable it before sending an invitation." }, { status: 409 });
     }
     if (user.isClinician && !canGrantClinicianMark(ctx, user.role)) return delegationCeiling();
 

@@ -108,7 +108,7 @@ migration must be undone.
 
 - Rotate `AUTH_SECRET` to invalidate every staff session at once (users sign in again). Rotate `EMBED_SIGNING_SECRET` to invalidate every embed token.
 - Each tenant's embed secret is stored hashed; rotate it from **Settings → Embed**; the old one stops working immediately.
-- Staff offboarding: set the user to `DISABLED` (Settings → Team); their sessions stop resolving on the next request.
+- Staff offboarding: disable the account in **Settings → Team**. The person is signed out everywhere at once and cannot sign in, reset a password or accept an invitation until the account is enabled again. A clinic's only active owner cannot be disabled; make someone else an owner first.
 - Rate limits: sign-in 30/IP and 10/e-mail per 15 min, account lockout after 10 failures; API 600 requests / 5 min per client address, AI endpoints 40, token minting 60. Behind a reverse proxy the client address is the first `X-Forwarded-For` hop, so the proxy must set it (Caddy does).
 
 ## 8. Monitoring

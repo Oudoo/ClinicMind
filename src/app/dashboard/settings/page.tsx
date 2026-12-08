@@ -4,12 +4,12 @@ import { env } from "@/lib/env";
 import { Card, SectionTitle, Badge } from "@/components/ui/primitives";
 import { EmbedInstructions } from "@/components/clinicmind/embed-instructions";
 import { EmbedSecretCard } from "@/components/clinicmind/embed-secret-card";
-import { ClinicianToggle, InviteMemberForm, ResendInviteButton } from "@/components/clinicmind/team-management";
+import { ClinicianToggle, InviteMemberForm, MemberAccessButton, MemberRoleSelect, ResendInviteButton } from "@/components/clinicmind/team-management";
 import { BrandingForm } from "@/components/platform/tenant-admin";
 import { brandingOf } from "@/modules/platform/service";
-import { can, grantableRoles } from "@/lib/auth/rbac";
+import { can, canGrantClinicianMark, grantableRoles } from "@/lib/auth/rbac";
 import { BRAND, type TenantBranding } from "@/lib/brand";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate, humanize, roleLabel } from "@/lib/utils";
 import { NotificationPreferences } from "@/components/clinicmind/notification-preferences";
 import { MessagingIntegrationCard } from "@/components/clinicmind/messaging-integration-card";
 import { DiscountLimitsCard } from "@/components/clinicmind/discount-limits";
@@ -24,10 +24,11 @@ import { PayRulesEditor } from "@/components/clinicmind/doctor-pay-actions";
 import { payDoctors } from "@/modules/finance/doctor-pay";
 import { DataImport } from "@/components/clinicmind/data-import";
 
+// A disabled account is neither late nor refused: a grey pill on a greyed row.
 const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> = {
   ACTIVE: "success",
   INVITED: "warning",
-  DISABLED: "danger",
+  DISABLED: "default",
 };
 
 export const dynamic = "force-dynamic";
@@ -55,6 +56,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     .catch(() => null);
 
   const canManageUsers = can(ctx.role, "users:manage");
+  const grantable = grantableRoles(ctx.role);
   const team = canManageUsers && tab === "team"
     ? await db.user.findMany({
         where: { tenantId: ctx.tenantId, deletedAt: null },
@@ -143,8 +145,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Card className="space-y-4">
           <SectionTitle
             title="Team"
-            description="Staff accounts of this clinic. Invited members choose their password through a single-use link."
-            action={<Badge tone="accent">{team.length} members</Badge>}
+            description="Staff accounts of this clinic. Invited members choose their password through a single-use link. Disable the account of someone who leaves: they are signed out at once."
+            action={<Badge tone="accent">{team.filter((m) => m.status !== "DISABLED").length} members</Badge>}
           />
           <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -159,37 +161,61 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </tr>
             </thead>
             <tbody>
-              {team.map((member) => (
-                <tr key={member.id} className="border-b border-border last:border-0">
-                  <td className="py-2.5 pr-4">
-                    <div className="font-medium">{member.fullName ?? member.email}</div>
-                    {member.fullName ? (
-                      <div className="tabular-nums text-xs text-muted-foreground">{member.email}</div>
-                    ) : null}
-                  </td>
-                  <td className="tabular-nums py-2.5 pr-4 text-xs text-muted-foreground">
-                    {member.role}
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <Badge tone={STATUS_TONE[member.status] ?? "default"}>{member.status}</Badge>
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <ClinicianToggle userId={member.id} initial={member.isClinician} self={member.id === ctx.userId} />
-                  </td>
-                  <td className="tabular-nums py-2.5 pr-4 text-xs text-muted-foreground">
-                    {formatDate(member.createdAt)}
-                  </td>
-                  <td className="py-2.5 text-right">
-                    {member.status === "INVITED" ? <ResendInviteButton userId={member.id} /> : null}
-                  </td>
-                </tr>
-              ))}
+              {team.map((member) => {
+                const name = member.fullName ?? member.email;
+                const self = member.id === ctx.userId;
+                const off = member.status === "DISABLED";
+                // The same rules the server applies: nobody changes their own account, or one above their ceiling.
+                const mayChange = !self && grantable.includes(member.role);
+                return (
+                  <tr key={member.id} className={cn("border-b border-border last:border-0", off && "text-muted-foreground")}>
+                    <td className="py-2.5 pr-4">
+                      <div className="font-medium">{name}</div>
+                      {member.fullName ? (
+                        <div className="tabular-nums text-xs text-muted-foreground">{member.email}</div>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      {mayChange && !off ? (
+                        <MemberRoleSelect key={member.role} userId={member.id} name={name} role={member.role} roles={grantable} />
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{roleLabel(member.role)}</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <Badge tone={STATUS_TONE[member.status] ?? "default"}>{humanize(member.status)}</Badge>
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      {off || (!mayChange && !self) ? (
+                        <span className="text-xs">{member.isClinician ? "Yes" : "No"}</span>
+                      ) : (
+                        <ClinicianToggle
+                          key={String(member.isClinician)}
+                          userId={member.id}
+                          initial={member.isClinician}
+                          self={self}
+                          lockedReason={canGrantClinicianMark(ctx, member.role) ? undefined : "Only a clinician gives this mark to an owner, a receptionist or an assistant"}
+                        />
+                      )}
+                    </td>
+                    <td className="tabular-nums py-2.5 pr-4 text-xs text-muted-foreground">
+                      {formatDate(member.createdAt)}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <div className="flex flex-wrap items-start justify-end gap-2">
+                        {member.status === "INVITED" ? <ResendInviteButton userId={member.id} /> : null}
+                        {mayChange ? <MemberAccessButton userId={member.id} name={name} disabled={off} /> : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           </div>
           <div className="border-t border-border pt-4">
             <p className="data-label mb-3">Invite a member</p>
-            <InviteMemberForm roles={grantableRoles(ctx.role)} />
+            <InviteMemberForm roles={grantable} />
           </div>
         </Card>
       ) : null}
