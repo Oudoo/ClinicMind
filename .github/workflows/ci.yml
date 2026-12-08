@@ -127,6 +127,10 @@ jobs:
           PGDATABASE: clinicmind_e2e
           BACKUP_DIR: ${{ runner.temp }}/backups
         run: |
+          # The runner's client tools (PostgreSQL 18) write settings the 16 server rejects:
+          # dump and restore with the client of the server's own version.
+          sudo apt-get install -y -q postgresql-client-16 > /dev/null
+          export PATH=/usr/lib/postgresql/16/bin:$PATH
           pg_dump --version
           bash scripts/backup.sh
           bash scripts/restore-drill.sh
