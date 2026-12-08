@@ -3,7 +3,7 @@ import { assertCan, can } from "@/lib/auth/rbac";
 import { crossOriginRejected, isSameOrigin } from "@/lib/auth/request";
 import { handleApiError, ok, unauthorized } from "@/lib/api";
 import { getIntegrationStatus, updateIntegration } from "@/modules/messaging/integrations";
-import { actorOf } from "../_lib/errors";
+import { actorOf, messagingErrorResponse } from "../_lib/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,8 @@ export async function GET(req: Request) {
 
 /**
  * `PATCH /api/messaging/integration` { provider: manual|whatsapp_cloud|inbox_webhook, phoneNumberId?, outboundUrl?, enabled? }
- * → `{ integration }` (tenant:manage).
+ * → `{ integration }` (tenant:manage). 409 `channel_id_taken` `{ message, field }` when the phone
+ * number id, Page ID or Instagram account ID is already connected at another clinic.
  */
 export async function PATCH(req: Request) {
   try {
@@ -36,6 +37,6 @@ export async function PATCH(req: Request) {
     const integration = await updateIntegration(ctx.tenantId, ctx.tenantSlug, await req.json().catch(() => null), actorOf(ctx, req));
     return ok({ integration });
   } catch (err) {
-    return handleApiError(err);
+    return messagingErrorResponse(err) ?? handleApiError(err);
   }
 }
