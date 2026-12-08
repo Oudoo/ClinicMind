@@ -174,7 +174,7 @@ export async function notify(tenantId: string, input: NotifyInput): Promise<Noti
   for (const r of recipients) {
     if (!(input.forceEmail || emailEnabled(prefs.get(r.id) ?? null, input.kind))) continue;
     try {
-      await sendMail(notificationMail(r, input));
+      await sendMail({ kind: "notification", ...notificationMail(r, input) });
       emailed += 1;
       const row = created.find((c) => c.userId === r.id);
       if (row) await db.notification.update({ where: { id: row.id }, data: { emailedAt: new Date() } }).catch(() => undefined);
@@ -379,7 +379,7 @@ export async function createTestNotification(
   let emailed = false;
   if (mailOn) {
     try {
-      await sendMail(notificationMail(user, input));
+      await sendMail({ kind: "notification", ...notificationMail(user, input) });
       emailed = true;
     } catch (err) {
       console.error("[notifications] test e-mail failed", err);

@@ -207,8 +207,10 @@ Details and the API are in [`docs/PLATFORM.md`](docs/PLATFORM.md).
 Invite staff from *Settings → Team* (or `POST /api/users`); the invitee receives
 a single-use link (7 days) to choose a password, which is also shown to the
 inviting administrator. `/forgot-password` sends a single-use reset link
-(1 hour). Set `SMTP_URL` and `MAIL_FROM` to deliver e-mail; without them,
-messages are written to the server log.
+(1 hour). Set `SMTP_URL` and `MAIL_FROM` to deliver e-mail. Without them
+nothing is sent: in development the message is written to the server log; in
+production the log says only that a message of that kind was not sent, so a
+reset link cannot reach its owner until SMTP is configured.
 
 ---
 

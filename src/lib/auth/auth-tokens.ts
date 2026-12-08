@@ -150,6 +150,7 @@ export async function inviteUser(user: {
 }): Promise<IssuedAuthToken> {
   const issued = await issueAuthToken(user.id, "INVITE");
   await sendMail({
+    kind: "invitation",
     to: user.email,
     subject: `You have been invited to ${user.tenantName} on ClinicMind`,
     text:
@@ -215,6 +216,7 @@ export async function requestPasswordReset(input: {
     }
     const issued = await issueAuthToken(user.id, "PASSWORD_RESET");
     await sendMail({
+      kind: "password_reset",
       to: user.email,
       subject: `Reset your ${user.tenant.name} ClinicMind password`,
       text:

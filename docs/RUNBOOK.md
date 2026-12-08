@@ -22,7 +22,7 @@ Copy `.env.example` to `.env`. Required in production:
 - `DB_TENANT_POOL_SIZE` (3), `DB_TENANT_POOLS` (20) — each clinic gets its own small connection pool (its connections carry the clinic); past `DB_TENANT_POOLS`, pools idle for five minutes are closed. Keep size × pools well under Postgres's `max_connections` (100 by default), leaving room for the owner connection.
 - `APP_URL`, `ROOT_DOMAIN` — public URL and the domain tenant subdomains hang off.
 - One of `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` for live AI; model ids and `AI_TIMEOUT_MS` are configurable.
-- `SMTP_URL`, `MAIL_FROM` — invitation and password-reset e-mails (otherwise links are printed to the server log).
+- `SMTP_URL`, `MAIL_FROM` — invitation and password-reset e-mails. Without them nothing is sent and, in production, no link is logged (one `[mail]` line names the kind of message and a masked address): hand an invitation link over yourself; a password reset cannot be delivered.
 
 ## 3. Run locally (developer)
 
