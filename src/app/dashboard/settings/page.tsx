@@ -22,6 +22,7 @@ import { PriceListSection } from "@/components/clinicmind/price-list-section";
 import { ServicesSection } from "@/components/clinicmind/services-section";
 import { PayRulesEditor } from "@/components/clinicmind/doctor-pay-actions";
 import { payDoctors } from "@/modules/finance/doctor-pay";
+import { DataImport } from "@/components/clinicmind/data-import";
 
 const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> = {
   ACTIVE: "success",
@@ -192,6 +193,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </div>
         </Card>
       ) : null}
+
+      {tab === "import" && can(ctx.role, "tenant:manage") ? <DataImport /> : null}
 
       {tab === "embed" ? (
         <Card className="space-y-4">

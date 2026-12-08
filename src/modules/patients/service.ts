@@ -354,7 +354,7 @@ async function guardDuplicates(
 export type ArchivedMode = "active" | "include" | "only";
 
 export interface ListPatientsOptions {
-  /** Case-insensitive match on name or e-mail; digits (Arabic-Indic too) also match phone, WhatsApp and national id. */
+  /** Case-insensitive match on name or e-mail; digits (Arabic-Indic too) also match phone, WhatsApp and national id; a file number ("865" or "#865") matches exactly. */
   q?: string;
   page?: number;
   pageSize?: number;
@@ -395,7 +395,7 @@ export interface PatientListRow extends PatientListItem {
   lastVisitAt: Date | null;
   nextAppointmentAt: Date | null;
   upcomingCount: number;
-  /** The search text matched this row's phone, WhatsApp or national id exactly. */
+  /** The search text matched this row's phone, WhatsApp, national id or file number exactly. */
   exact: boolean;
 }
 
@@ -433,7 +433,7 @@ function ageBandWhere(band: AgeBandKey, now: Date): Prisma.DateTimeNullableFilte
 interface SearchClauses {
   /** Broad `contains` matches, OR-ed together. */
   search: Prisma.PatientWhereInput[];
-  /** Exact phone / WhatsApp / national id matches that are listed first. */
+  /** Exact phone / WhatsApp / national id / file number matches that are listed first. */
   exact: Prisma.PatientWhereInput | null;
 }
 
@@ -455,6 +455,9 @@ function searchClauses(raw: string | undefined): SearchClauses {
     search.push({ nationalId: { contains: q, mode: "insensitive" } });
     if (/^[A-Za-z0-9/-]{6,40}$/.test(q)) exact.push({ nationalId: { equals: q, mode: "insensitive" } });
   }
+  // The clinic's own file number, as staff say it ("865") or write it ("#865"): the whole number, never a part of one.
+  const fileNumber = /^#?\s*([A-Za-z0-9-]{1,40})$/.exec(q)?.[1];
+  if (fileNumber && (q.startsWith("#") || /\d/.test(fileNumber))) exact.push({ fileNumber });
   // An exact spelling must also *find* the row, not only rank it: "+20 10…"
   // typed at the desk shares no substring with a phone stored as "010…".
   search.push(...exact);
