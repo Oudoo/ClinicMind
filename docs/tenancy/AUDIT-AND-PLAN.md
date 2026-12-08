@@ -1,7 +1,14 @@
 # Tenancy: audit and plan (Phase A, for Gate 1)
 
-Status: **plan only**. No production code has been written. Nothing in this document is built
-until the plan is approved.
+Status: **Gate 1 approved on 2026-12-08: "go with the defaults".** Every default in section 6
+is the decision. Implementation (Phase B) follows the stages in section 3, in order.
+
+Still needed from the owner before either clinic can be created, because no default can stand
+in for them:
+
+- for each of 180 Clinics and Sportive Hub: the owner's full name and e-mail, and the first
+  clinic's name;
+- the new database project for real clients, added as a repository secret (default 2).
 
 Scope: the brief "Build multi-tenant management into ClinicMind" and the
 `multi-tenant-management` skill (one database and one process per client, a separate control
