@@ -65,7 +65,8 @@ test.describe("signed-in clinic owner", () => {
     await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     await expect(page.getByTestId("attention-card")).toBeVisible();
     await expect(page.getByTestId("overview-figures")).toContainText(/appointments today/i);
-    await expect(page.getByTestId("overview-figures")).toContainText(/total patients/i);
+    // The owner's other figures follow the strip as one quiet line.
+    await expect(page.getByTestId("overview-figures-more")).toContainText(/total patients/i);
     await page.screenshot({ path: "e2e/artifacts/overview.png", fullPage: true });
   });
 
