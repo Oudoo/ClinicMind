@@ -12,15 +12,20 @@ import type { AppointmentDTO } from "@/modules/appointments/dto";
 import { MAX_REASON_LENGTH } from "@/modules/appointments/transitions";
 import { describeApiError } from "./appointment-shared";
 
-/** Cancelling needs a reason; it is stored on the booking and the patient timeline. */
+/**
+ * Cancelling needs a reason; it is stored on the booking and the patient timeline.
+ * `waiting`: the same step said as it is for someone who holds no time yet (taking them off the waiting list).
+ */
 export function CancelAppointmentDialog({
   appointment,
   timezone,
+  waiting = false,
   onOpenChange,
   onDone,
 }: {
   appointment: AppointmentDTO;
   timezone: string;
+  waiting?: boolean;
   onOpenChange: (open: boolean) => void;
   onDone: (appointment: AppointmentDTO) => void;
 }) {
@@ -34,7 +39,7 @@ export function CancelAppointmentDialog({
     if (busy) return;
     const trimmed = reason.trim();
     if (!trimmed) {
-      setError("Please say why the appointment is being cancelled.");
+      setError(waiting ? "Please say why they are coming off the waiting list." : "Please say why the appointment is being cancelled.");
       return;
     }
     setBusy(true);
@@ -55,8 +60,8 @@ export function CancelAppointmentDialog({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
-        title="Cancel appointment"
-        description={`${appointment.patient.fullName} · ${formatDateTimeInTz(new Date(appointment.startsAt), timezone)}`}
+        title={waiting ? "Remove from the waiting list" : "Cancel appointment"}
+        description={`${appointment.patient.fullName} · ${waiting ? "wanted " : ""}${formatDateTimeInTz(new Date(appointment.startsAt), timezone)}`}
       >
         <form onSubmit={submit} className="space-y-4" noValidate>
           {error ? <Alert>{error}</Alert> : null}
@@ -69,18 +74,18 @@ export function CancelAppointmentDialog({
                 maxLength={MAX_REASON_LENGTH}
                 required
                 autoFocus
-                placeholder="e.g. Patient asked to cancel by phone"
+                placeholder={waiting ? "e.g. Patient no longer needs the visit" : "e.g. Patient asked to cancel by phone"}
               />
             </DictationField>
           </Field>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline" disabled={busy}>
-                Keep appointment
+                {waiting ? "Keep on the list" : "Keep appointment"}
               </Button>
             </DialogClose>
             <Button type="submit" variant="danger" disabled={busy || !reason.trim()}>
-              {busy ? "Cancelling…" : "Cancel appointment"}
+              {busy ? (waiting ? "Removing…" : "Cancelling…") : waiting ? "Remove from the list" : "Cancel appointment"}
             </Button>
           </DialogFooter>
         </form>

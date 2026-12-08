@@ -7,7 +7,7 @@ import { Loader2, Play } from "lucide-react";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/http";
 import { formatTimeInTz } from "@/lib/time";
-import { cn } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentDTO } from "@/modules/appointments/dto";
 import { availableTransitions } from "@/modules/appointments/rules";
 import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
@@ -119,6 +119,12 @@ function Board({ appointments, timezone, now: renderedAt, canWrite }: { appointm
                     {a.patient.fullName}
                   </Link>
                   <span className="mt-0.5 inline-block max-w-full truncate rounded bg-black/25 px-1.5 py-px align-middle text-xs font-medium">{a.doctor?.fullName ?? "No doctor"}</span>
+                  {/* On the row's own colour a tinted badge would not read: the same dark chip as the doctor's. */}
+                  {a.depositDue ? (
+                    <span className="ml-1.5 mt-0.5 inline-block whitespace-nowrap rounded bg-black/25 px-1.5 py-px align-middle text-xs font-medium" data-testid="deposit-due">
+                      Deposit due {formatNumber(a.depositDue)} EGP
+                    </span>
+                  ) : null}
                 </div>
                 <div className="flex min-w-0 shrink flex-col items-end gap-1">
                   <span className={cn("max-w-[15rem] truncate rounded px-1.5 py-px text-xs font-medium", KIND_CHIP[a.kind])} dir="auto">

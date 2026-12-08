@@ -441,10 +441,11 @@ describe.skipIf(!dbTestsEnabled)("free slots, double-booking protection, next ap
   });
 
   describe("late flag job", () => {
-    it(`is registered as "${LATE_FLAG_JOB}" every 5 minutes, beside the reminders`, () => {
+    it(`is registered as "${LATE_FLAG_JOB}" every 5 minutes, beside the reminders and the deposit requests`, () => {
       expect(jobs.map((j) => [j.name, j.everyMinutes])).toEqual([
         [LATE_FLAG_JOB, 5],
         ["appointments-reminders", 5],
+        ["appointments-deposits", 5],
       ]);
     });
 

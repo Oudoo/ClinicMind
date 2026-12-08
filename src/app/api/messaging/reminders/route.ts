@@ -6,7 +6,7 @@ import { readReminderSettings, saveReminderSettings } from "@/modules/messaging/
 
 export const dynamic = "force-dynamic";
 
-/** `GET /api/messaging/reminders` → `{ settings }`: quiet hours, appointment reminders, recall messages, tomorrow's call list. */
+/** `GET /api/messaging/reminders` → `{ settings }`: quiet hours, appointment reminders, recall messages, tomorrow's call list, the asks for unpaid deposits. */
 export async function GET(req: Request) {
   try {
     const ctx = await getActingContext(req);
@@ -19,8 +19,9 @@ export async function GET(req: Request) {
 }
 
 /**
- * `PUT /api/messaging/reminders` `{ quietStart, quietEnd, appointmentReminders, recallMessages, confirmCallsFrom }`
- * (times as HH:mm on the clinic clock; the owner only) → `{ settings }`. Audited.
+ * `PUT /api/messaging/reminders` `{ quietStart, quietEnd, appointmentReminders, recallMessages, confirmCallsFrom,
+ * depositRequests?, depositReminderDays? }` (times as HH:mm on the clinic clock; the two deposit fields keep what is
+ * stored when left out; the owner only) → `{ settings }`. Audited.
  */
 export async function PUT(req: Request) {
   try {

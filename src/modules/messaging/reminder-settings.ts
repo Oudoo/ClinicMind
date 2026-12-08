@@ -2,16 +2,20 @@ import { z } from "zod";
 import { audit } from "@/lib/audit";
 import { readTenantSetting, updateTenantSettings } from "@/lib/tenant-settings";
 import { addDays, zonedParts, zonedTimeToUtc } from "@/lib/time";
+import { MAX_DEPOSIT_REMINDER_DAYS, MIN_DEPOSIT_REMINDER_DAYS } from "./reminder-limits";
 
 /**
  * What the clinic sends on its own, and when it never does: the appointment
  * reminders (48 and 2 hours before), the recall messages (14 days before the
  * due day, on it and 7 days after), the call list of the next open day's unconfirmed
- * visits, and the quiet hours in which no automatic message goes out (on the
- * clinic clock; a message due then waits for their end). Stored under the
+ * visits, the asks for a deposit not paid yet (when the booking is made and
+ * some days before the visit), and the quiet hours in which no automatic
+ * message goes out (on the clinic clock; a message due then waits for their
+ * end). Stored under the
  * tenant setting key "reminders"; the owner edits it in Settings.
  */
 export const SETTINGS_KEY = "reminders";
+
 
 const zTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
 
@@ -22,6 +26,9 @@ export const ReminderSettingsInput = z
     appointmentReminders: z.boolean(),
     recallMessages: z.boolean(),
     confirmCallsFrom: zTime,
+    // Left out by a caller that does not know them: what is stored stands.
+    depositRequests: z.boolean().optional(),
+    depositReminderDays: z.number().int().min(MIN_DEPOSIT_REMINDER_DAYS).max(MAX_DEPOSIT_REMINDER_DAYS).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.quietStart === v.quietEnd) ctx.addIssue({ code: "custom", path: ["quietEnd"], message: "Quiet hours need a start and a different end" });
@@ -37,15 +44,21 @@ export interface ReminderSettings {
   recallMessages: boolean;
   /** From this time the day before, the next open day's unconfirmed visits are listed for a call. */
   confirmCallsFrom: string;
+  /** Ask patients on WhatsApp for a deposit not paid yet (appointments/deposits.ts). */
+  depositRequests: boolean;
+  /** The second ask, and the desk's notification, go this many days before the visit. */
+  depositReminderDays: number;
 }
 
-/** Quiet from 21:00 to 10:00 (the clinic opens at 10); everything on; the next open day's calls listed from noon. */
+/** Quiet from 21:00 to 10:00 (the clinic opens at 10); everything on; the next open day's calls listed from noon; unpaid deposits asked for again two days before. */
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   quietStart: "21:00",
   quietEnd: "10:00",
   appointmentReminders: true,
   recallMessages: true,
   confirmCallsFrom: "12:00",
+  depositRequests: true,
+  depositReminderDays: 2,
 };
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -64,6 +77,11 @@ export function normalizeReminderSettings(raw: unknown): ReminderSettings {
     appointmentReminders: flag(r.appointmentReminders, d.appointmentReminders),
     recallMessages: flag(r.recallMessages, d.recallMessages),
     confirmCallsFrom: time(r.confirmCallsFrom, d.confirmCallsFrom),
+    depositRequests: flag(r.depositRequests, d.depositRequests),
+    depositReminderDays:
+      typeof r.depositReminderDays === "number" && Number.isInteger(r.depositReminderDays) && r.depositReminderDays >= MIN_DEPOSIT_REMINDER_DAYS && r.depositReminderDays <= MAX_DEPOSIT_REMINDER_DAYS
+        ? r.depositReminderDays
+        : d.depositReminderDays,
   };
 }
 
@@ -74,9 +92,10 @@ export async function readReminderSettings(tenantId: string): Promise<ReminderSe
 export async function saveReminderSettings(tenantId: string, raw: unknown, actor: { id?: string | null; email?: string | null; ip?: string | null } = {}): Promise<ReminderSettings> {
   const input = ReminderSettingsInput.parse(raw);
   const before = await readReminderSettings(tenantId);
-  await updateTenantSettings(tenantId, { [SETTINGS_KEY]: input });
-  await audit({ tenantId, actorId: actor.id, actorEmail: actor.email, ip: actor.ip, action: "tenant.reminders.update", entity: "Tenant", entityId: tenantId, before: { ...before }, after: { ...input } });
-  return normalizeReminderSettings(input);
+  const next = normalizeReminderSettings({ ...before, ...input });
+  await updateTenantSettings(tenantId, { [SETTINGS_KEY]: next });
+  await audit({ tenantId, actorId: actor.id, actorEmail: actor.email, ip: actor.ip, action: "tenant.reminders.update", entity: "Tenant", entityId: tenantId, before: { ...before }, after: { ...next } });
+  return next;
 }
 
 const minutesOf = (time: string) => {

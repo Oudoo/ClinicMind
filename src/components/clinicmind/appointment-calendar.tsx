@@ -14,7 +14,7 @@ import { apiFetch } from "@/lib/http";
 import { balanceWords } from "@/modules/finance/ledger-copy";
 import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import type { AppointmentDTO } from "@/modules/appointments/dto";
+import type { AppointmentDTO, WaitingEntryDTO } from "@/modules/appointments/dto";
 import { availableTransitions, isClosedDay } from "@/modules/appointments/rules";
 import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
 import { isReschedulable, STATUS_LABEL, transitionLabel, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
@@ -25,12 +25,13 @@ import { NewAppointmentDialog } from "./appointment-new-dialog";
 import { NoShowDialog } from "./appointment-no-show-dialog";
 import { AppointmentNotesDialog } from "./appointment-notes-dialog";
 import { RescheduleAppointmentDialog } from "./appointment-reschedule-dialog";
+import { AppointmentWaitingList } from "./appointment-waiting-list";
 import { RecordPaymentDialog } from "./payment-record-dialog";
-import { describeApiError, describeConfirmation, NEXT_STATUS, staffLabel, type StaffOption } from "./appointment-shared";
+import { DepositDueBadge, describeApiError, describeConfirmation, NEXT_STATUS, staffLabel, type StaffOption } from "./appointment-shared";
 
-export type CalendarView = "day" | "week" | "list";
+export type CalendarView = "day" | "week" | "list" | "waiting";
 
-const VIEW_LABEL: Record<CalendarView, string> = { day: "Day", week: "Week", list: "List" };
+const VIEW_LABEL: Record<CalendarView, string> = { day: "Day", week: "Week", list: "List", waiting: "Waiting list" };
 
 export interface CalendarDay {
   /** `YYYY-MM-DD` on the clinic clock. */
@@ -51,6 +52,10 @@ export interface AppointmentCalendarProps {
   rangeLabel: string;
   days: CalendarDay[];
   appointments: AppointmentDTO[];
+  /** The waiting list view: everyone waiting from today on, whoever asked first at the top. */
+  waiting?: WaitingEntryDTO[];
+  /** How many are on the waiting list, said on its tab from every view. */
+  waitingCount?: number;
   /** Clinicians (and nurses, for nurse-led procedures) the schedule can be filtered by. */
   doctors: StaffOption[];
   /** The clinic's opening hours (booking form default time and closed-day hint). */
@@ -84,6 +89,8 @@ function Calendar({
   rangeLabel,
   days,
   appointments,
+  waiting = [],
+  waitingCount = 0,
   doctors,
   hours,
   doctorId,
@@ -108,6 +115,8 @@ function Calendar({
   const [cancelTarget, setCancelTarget] = useState<AppointmentDTO | null>(null);
   const [noShowTarget, setNoShowTarget] = useState<AppointmentDTO | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<AppointmentDTO | null>(null);
+  // Someone on the waiting list being given a time (the reschedule form, worded as a booking).
+  const [bookTarget, setBookTarget] = useState<AppointmentDTO | null>(null);
   const [notesTarget, setNotesTarget] = useState<AppointmentDTO | null>(null);
   const [payTarget, setPayTarget] = useState<AppointmentDTO | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -196,20 +205,24 @@ function Calendar({
     <div className="space-y-3">
       {/* One bar: where you are, what you are looking at, and the one thing people come here to do. */}
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <nav aria-label="Date navigation" className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center overflow-hidden rounded-lg border border-border bg-card">
-            <Link href={href({ date: nav.prev })} aria-label={`Previous ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
-              <ChevronLeft className="h-4 w-4" />
-            </Link>
-            <Link href={href({ date: nav.today })} className="flex h-9 items-center border-x border-border px-3 text-sm font-medium text-accent hover:bg-muted">
-              Today
-            </Link>
-            <Link href={href({ date: nav.next })} aria-label={`Next ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
-              <ChevronRight className="h-4 w-4" />
-            </Link>
-          </div>
-          <h2 className="ml-1 font-display text-xl font-medium tracking-[-0.01em] text-accent">{rangeLabel}</h2>
-        </nav>
+        {view === "waiting" ? (
+          <h2 className="font-display text-xl font-medium tracking-[-0.01em] text-accent">Waiting list</h2>
+        ) : (
+          <nav aria-label="Date navigation" className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center overflow-hidden rounded-lg border border-border bg-card">
+              <Link href={href({ date: nav.prev })} aria-label={`Previous ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
+                <ChevronLeft className="h-4 w-4" />
+              </Link>
+              <Link href={href({ date: nav.today })} className="flex h-9 items-center border-x border-border px-3 text-sm font-medium text-accent hover:bg-muted">
+                Today
+              </Link>
+              <Link href={href({ date: nav.next })} aria-label={`Next ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
+                <ChevronRight className="h-4 w-4" />
+              </Link>
+            </div>
+            <h2 className="ml-1 font-display text-xl font-medium tracking-[-0.01em] text-accent">{rangeLabel}</h2>
+          </nav>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {view === "day" && withRoom > 0 ? (
@@ -237,7 +250,7 @@ function Calendar({
             ))}
           </Select>
           <div role="group" aria-label="View" className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1">
-            {(["day", "week", "list"] as const).map((v) => (
+            {(["day", "week", "list", "waiting"] as const).map((v) => (
               <Link
                 key={v}
                 href={href({ view: v })}
@@ -245,6 +258,7 @@ function Calendar({
                 className={cn("inline-flex h-7 items-center rounded-md px-3 text-sm font-medium transition-colors", view === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
               >
                 {VIEW_LABEL[v]}
+                {v === "waiting" && waitingCount ? <span className="ml-1.5 rounded bg-st-waitlist px-1.5 text-xs tabular-nums text-white">{waitingCount}</span> : null}
               </Link>
             ))}
           </div>
@@ -258,7 +272,7 @@ function Calendar({
       </div>
 
       {/* The colours, named: each is also a switch that takes its bookings out of view. */}
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Statuses shown" data-testid="status-legend">
+      <div className={cn("flex flex-wrap items-center gap-1.5", view === "waiting" && "hidden")} role="group" aria-label="Statuses shown" data-testid="status-legend">
         {VISUAL_STATUSES.map((s) => {
           const off = hidden.has(s);
           const n = counts.get(s) ?? 0;
@@ -300,7 +314,17 @@ function Calendar({
         )}
       </div>
 
-      {view === "day" ? (
+      {view === "waiting" ? (
+        <AppointmentWaitingList
+          entries={waiting}
+          timezone={timezone}
+          now={now}
+          canWrite={canWrite}
+          filtered={Boolean(doctorId)}
+          onBook={setBookTarget}
+          onRemove={setCancelTarget}
+        />
+      ) : view === "day" ? (
         <AppointmentDayGrid
           appointments={shown}
           columns={columns}
@@ -411,6 +435,11 @@ function Calendar({
                         </TD>
                         <TD>
                           <AppointmentStatusBadge status={a.status} awaitingSince={a.confirmationRequestedAt} />
+                          {a.depositDue ? (
+                            <span className="mt-1 block">
+                              <DepositDueBadge due={a.depositDue} />
+                            </span>
+                          ) : null}
                         </TD>
                         <TD className="whitespace-nowrap tabular-nums">
                           {formatDateInTz(start, timezone, { day: "2-digit", month: "short", year: "numeric" })}
@@ -475,7 +504,7 @@ function Calendar({
           onDone={(appointment, waitlisted) => {
             setNewOpen(false);
             toast({
-              title: waitlisted ? "Added to the waitlist" : "Appointment booked",
+              title: waitlisted ? "Added to the waiting list" : "Appointment booked",
               description: `${appointment.patient.fullName} with ${appointment.doctor?.fullName ?? "no doctor"}`,
               tone: "success",
             });
@@ -489,12 +518,14 @@ function Calendar({
           key={cancelTarget.id}
           appointment={cancelTarget}
           timezone={timezone}
+          waiting={cancelTarget.status === "WAITLISTED"}
           onOpenChange={(open) => {
             if (!open) setCancelTarget(null);
           }}
           onDone={(appointment) => {
+            const waited = cancelTarget.status === "WAITLISTED";
             setCancelTarget(null);
-            toast({ title: `${appointment.patient.fullName} · Cancelled`, tone: "success" });
+            toast({ title: `${appointment.patient.fullName} · ${waited ? "Removed from the waiting list" : "Cancelled"}`, tone: "success" });
             router.refresh();
           }}
         />
@@ -536,13 +567,14 @@ function Calendar({
           key={payTarget.id}
           timezone={timezone}
           patient={{ id: payTarget.patientId, fullName: payTarget.patient.fullName }}
-          defaults={{ appointmentId: payTarget.id }}
+          // A booking whose deposit is still due opens the form as that deposit.
+          defaults={payTarget.depositDue ? { appointmentId: payTarget.id, kind: "DEPOSIT", amount: payTarget.depositDue } : { appointmentId: payTarget.id }}
           onOpenChange={(open) => {
             if (!open) setPayTarget(null);
           }}
           onDone={() => {
             setPayTarget(null);
-            toast({ title: `Payment recorded · ${payTarget.patient.fullName}`, tone: "success" });
+            toast({ title: `${payTarget.depositDue ? "Deposit" : "Payment"} recorded · ${payTarget.patient.fullName}`, tone: "success" });
             router.refresh();
           }}
         />
@@ -561,8 +593,34 @@ function Calendar({
           onDone={(appointment, waitlisted, confirmation) => {
             setRescheduleTarget(null);
             toast({
-              title: waitlisted ? "Moved to the waitlist" : "Appointment rescheduled",
+              title: waitlisted ? "Moved to the waiting list" : "Appointment rescheduled",
               description: describeConfirmation(confirmation, appointment.patient.fullName) ?? appointment.patient.fullName,
+              tone: confirmation && !confirmation.requested ? "info" : "success",
+            });
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {bookTarget ? (
+        <RescheduleAppointmentDialog
+          key={bookTarget.id}
+          appointment={bookTarget}
+          timezone={timezone}
+          hours={hours}
+          canOverride={canManage}
+          booking
+          onOpenChange={(open) => {
+            if (!open) setBookTarget(null);
+          }}
+          onDone={(appointment, _waitlisted, confirmation) => {
+            setBookTarget(null);
+            const start = new Date(appointment.startsAt);
+            toast({
+              title: `${appointment.patient.fullName} · Booked from the waiting list`,
+              description:
+                describeConfirmation(confirmation, appointment.patient.fullName) ??
+                `${formatDateInTz(start, timezone, { weekday: "short", day: "2-digit", month: "short" })} at ${formatTimeInTz(start, timezone)}`,
               tone: confirmation && !confirmation.requested ? "info" : "success",
             });
             router.refresh();
@@ -614,6 +672,7 @@ function BookingPanel({
     ...(a.cancelReason ? ([["Reason given", a.cancelReason]] as [string, React.ReactNode][]) : []),
     ...(a.notes ? ([["Note", a.notes]] as [string, React.ReactNode][]) : []),
     ...(a.patientBalance ? ([["Account", balanceWords(a.patientBalance)]] as [string, React.ReactNode][]) : []),
+    ...(a.depositDue ? ([["Deposit", <DepositDueBadge key="d" due={a.depositDue} />]] as [string, React.ReactNode][]) : []),
   ];
   return (
     <div className="space-y-4">
@@ -642,7 +701,7 @@ function BookingPanel({
         ))}
         {onPay ? (
           <Button type="button" variant="success-outline" onClick={() => onPay(a)}>
-            Take a payment
+            {a.depositDue ? "Take the deposit" : "Take a payment"}
           </Button>
         ) : null}
         {canWrite && isReschedulable(a.status) ? (

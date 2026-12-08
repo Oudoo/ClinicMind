@@ -60,13 +60,16 @@ describe("quiet hours, the reminders' wording and the patient's STOP", () => {
 
   it("whatever is stored is repaired field by field over the defaults", () => {
     expect(normalizeReminderSettings(null)).toEqual(DEFAULT_REMINDER_SETTINGS);
-    expect(normalizeReminderSettings({ quietStart: "25:00", quietEnd: "21:00", appointmentReminders: "no", recallMessages: false, confirmCallsFrom: "13:30" })).toEqual({
+    expect(normalizeReminderSettings({ quietStart: "25:00", quietEnd: "21:00", appointmentReminders: "no", recallMessages: false, confirmCallsFrom: "13:30", depositRequests: "yes", depositReminderDays: 40 })).toEqual({
       quietStart: "21:00",
       quietEnd: "10:00",
       appointmentReminders: true,
       recallMessages: false,
       confirmCallsFrom: "13:30",
+      depositRequests: true,
+      depositReminderDays: 2,
     });
+    expect(normalizeReminderSettings({ depositRequests: false, depositReminderDays: 5 })).toMatchObject({ depositRequests: false, depositReminderDays: 5 });
   });
 
   it("words each reminder in the patient's language; only an unconfirmed booking is asked to confirm", () => {
@@ -393,16 +396,20 @@ describe.skipIf(!dbTestsEnabled)("reminders, recall messages and consents", () =
     const get = () => getSettingsRoute(request("/api/messaging/reminders", { cookie: receptionCookie })).then(json);
     const put = (body: unknown, cookie = ownerCookie) => putSettingsRoute(request("/api/messaging/reminders", { method: "PUT", cookie, body })).then(json);
     expect(await get()).toEqual({ status: 200, json: { settings: DEFAULT_REMINDER_SETTINGS } });
-    const wanted = { quietStart: "22:00", quietEnd: "09:30", appointmentReminders: true, recallMessages: false, confirmCallsFrom: "13:00" };
+    const wanted = { quietStart: "22:00", quietEnd: "09:30", appointmentReminders: true, recallMessages: false, confirmCallsFrom: "13:00", depositRequests: false, depositReminderDays: 3 };
     expect((await put(wanted, receptionCookie)).status).toBe(403);
     expect(await put({ ...wanted, quietEnd: "22:00" })).toMatchObject({ status: 422, json: { error: "validation_error" } });
     expect((await put({ ...wanted, confirmCallsFrom: "1pm" })).status).toBe(422);
+    expect((await put({ ...wanted, depositReminderDays: 0 })).status).toBe(422);
     try {
       expect(await put(wanted)).toEqual({ status: 200, json: { settings: wanted } });
       expect((await get()).json.settings).toEqual(wanted);
       const entry = await db.auditLog.findFirstOrThrow({ where: { tenantId: a, action: "tenant.reminders.update" }, orderBy: { createdAt: "desc" } });
       expect(entry.before).toEqual(DEFAULT_REMINDER_SETTINGS);
       expect(entry.after).toEqual(wanted);
+      // A form that does not know the deposit settings leaves them as they are.
+      const { depositRequests: _asked, depositReminderDays: _days, ...older } = wanted;
+      expect((await put({ ...older, recallMessages: true })).json.settings).toEqual({ ...wanted, recallMessages: true });
     } finally {
       await saveSettings();
     }

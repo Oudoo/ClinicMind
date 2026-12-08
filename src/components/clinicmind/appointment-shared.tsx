@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/field";
+import { Badge } from "@/components/ui/primitives";
 import { ApiError, apiFetch } from "@/lib/http";
 import { formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/time";
-import { cn } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentConflictDTO, ConfirmationRequestDTO, FreeSlotsDTO, SlotSuggestionDTO } from "@/modules/appointments/dto";
 import { clinicDayLabel, closedDaysLabel, describeHours, isClosedDay } from "@/modules/appointments/rules";
 import { STATUS_LABEL, type AppointmentKind, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
@@ -22,6 +23,15 @@ export const NEXT_STATUS: Partial<Record<AppointmentStatus, AppointmentStatus>> 
   CHECKED_IN: "IN_PROGRESS",
   IN_PROGRESS: "COMPLETED",
 };
+
+/** "Deposit due 500 EGP" on a booking whose service asks for a deposit that is not paid in full yet. */
+export function DepositDueBadge({ due, className }: { due: number; className?: string }) {
+  return (
+    <Badge tone="warning" dot className={cn("whitespace-nowrap", className)} data-testid="deposit-due">
+      Deposit due {formatNumber(due)} EGP
+    </Badge>
+  );
+}
 
 /**
  * "Mon 02 Nov" on the clinic clock. Built from the numeric parts rather than

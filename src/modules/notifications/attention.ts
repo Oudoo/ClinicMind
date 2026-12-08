@@ -1,8 +1,9 @@
 import type { Prisma, UserRole } from "@prisma/client";
 import { db, notDeleted } from "@/lib/db";
-import { can } from "@/lib/auth/rbac";
+import { can, type Permission } from "@/lib/auth/rbac";
 import { dateKeyInTz, endOfDayInTz, formatDateInTz, formatDateTimeInTz, formatTimeInTz, isSameDayInTz, startOfDayInTz } from "@/lib/time";
-import { getTenantTimezone } from "@/modules/appointments/service";
+import { countDepositsToCollect, DEPOSITS_HREF } from "@/modules/appointments/deposits";
+import { getTenantTimezone, WAITING_LIST_HREF } from "@/modules/appointments/service";
 import { lowStockCounts } from "@/modules/inventory/service";
 
 /**
@@ -11,7 +12,7 @@ import { lowStockCounts } from "@/modules/inventory/service";
  * by GET /api/notifications/attention. Role-aware: an owner sees the clinic,
  * a doctor their own escalations and drafts, the desk the queue it works.
  */
-export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "intake" | "lowStock" | "unread";
+export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "depositsDue" | "waitingList" | "lowStock" | "intake" | "unread";
 export type AttentionTone = "default" | "warning" | "danger";
 
 export interface AttentionItem {
@@ -37,22 +38,28 @@ export interface AttentionSummary {
 
 export const REVIEW_PENDING_AFTER_HOURS = 24;
 
-const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "lowStock", "intake", "unread"];
+const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "depositsDue", "waitingList", "lowStock", "intake", "unread"];
 
 const SCOPES: Record<UserRole, readonly AttentionKey[]> = {
   SUPER_ADMIN: ALL_KEYS,
   CLINIC_OWNER: ALL_KEYS,
   // Clinicians: what blocks their own patients and their own signatures.
-  DOCTOR: ["escalations", "reviewPending", "lowStock", "unread"],
-  NURSE: ["late", "staleShift", "escalations", "followUps", "lowStock", "intake", "unread"],
-  // The desk: who is late, its own drawer, then the follow-up queue, no-shows, supplies running low and onboarding forms.
-  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "lowStock", "intake", "unread"],
-  ASSISTANT: ["unread"],
+  DOCTOR: ["escalations", "reviewPending", "waitingList", "lowStock", "unread"],
+  NURSE: ["late", "staleShift", "escalations", "followUps", "depositsDue", "waitingList", "lowStock", "intake", "unread"],
+  // The desk: who is late, its own drawer, then the follow-up queue, no-shows, deposits to collect, the waiting list, supplies running low and onboarding forms.
+  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "depositsDue", "waitingList", "lowStock", "intake", "unread"],
+  ASSISTANT: ["waitingList", "unread"],
 };
 
-/** Which lines a role sees, in display order. Stock is only for those who may open the inventory. */
+/** Lines that follow a permission, whatever the role's list says: the page they open asks for the same one. */
+const NEEDS: Partial<Record<AttentionKey, Permission>> = { waitingList: "appointments:read", depositsDue: "payments:write", lowStock: "inventory:read" };
+
+/** Which lines a role sees, in display order. */
 export function attentionKeysFor(role: UserRole): readonly AttentionKey[] {
-  return (SCOPES[role] ?? ["unread"]).filter((key) => key !== "lowStock" || can(role, "inventory:read"));
+  return (SCOPES[role] ?? ["unread"]).filter((key) => {
+    const permission = NEEDS[key];
+    return !permission || can(role, permission);
+  });
 }
 
 /** Roles whose escalation and draft counts are limited to rows assigned to them. */
@@ -88,6 +95,14 @@ export async function getAttentionSummary(
     createdAt: { lt: reviewCutoff },
     ...(personal && userId ? { doctorId: userId } : {}),
   };
+  // From today on, as the calendar's waiting list counts it; a clinician sees the people waiting for them.
+  const waitingWhere: Prisma.AppointmentWhereInput = {
+    tenantId,
+    ...notDeleted,
+    status: "WAITLISTED",
+    startsAt: { gte: dayStart },
+    ...(personal && userId ? { doctorId: userId } : {}),
+  };
   const noShowWhere: Prisma.AppointmentWhereInput = { tenantId, ...notDeleted, status: "NO_SHOW", startsAt: { gte: dayStart, lte: dayEnd } };
 
   // Booked today, the start passed a minute ago or more, not arrived: the same "late" as the schedule.
@@ -98,6 +113,14 @@ export async function getAttentionSummary(
     // The person's own drawer left open from an earlier day: no cash is taken until it is closed.
     want("staleShift") && userId ? db.cashShift.findFirst({ where: { tenantId, userId, status: "OPEN", openedAt: { lt: dayStart } }, select: { openedAt: true } }) : null,
     want("lowStock") ? lowStockCounts(tenantId) : null,
+  ]);
+
+  // The same count as the page it opens: upcoming bookings whose deposit is not paid in full.
+  const deposits = want("depositsDue") ? await countDepositsToCollect(tenantId, now) : { count: 0, totalDue: 0 };
+
+  const [waitingList, longestWait] = await Promise.all([
+    want("waitingList") ? db.appointment.count({ where: waitingWhere }) : 0,
+    want("waitingList") ? db.appointment.findFirst({ where: waitingWhere, orderBy: { createdAt: "asc" }, select: { createdAt: true } }) : null,
   ]);
 
   const [escalations, unacknowledged, oldestEscalation, followUps, oldestFollowUp, reviewPending, noShows, intake, unread, critical] =
@@ -199,6 +222,31 @@ export async function getAttentionSummary(
         });
         break;
       }
+      case "depositsDue": {
+        if (!deposits.count) break;
+        items.push({
+          key,
+          count: deposits.count,
+          label: plural(deposits.count, "deposit to collect", "deposits to collect"),
+          detail: `${deposits.totalDue.toLocaleString("en-US")} EGP not paid yet on upcoming appointments`,
+          href: DEPOSITS_HREF,
+          tone: "warning",
+        });
+        break;
+      }
+      case "waitingList": {
+        if (!waitingList) break;
+        const days = longestWait ? Math.floor((now.getTime() - longestWait.createdAt.getTime()) / 86_400_000) : 0;
+        items.push({
+          key,
+          count: waitingList,
+          label: `${waitingList} on the waiting list`,
+          detail: days > 0 ? `waiting for a time · the longest for ${plural(days, "day")}` : "waiting for a time to open",
+          href: personal && userId ? `${WAITING_LIST_HREF}&doctorId=${userId}` : WAITING_LIST_HREF,
+          tone: "default",
+        });
+        break;
+      }
       case "intake": {
         if (!intake) break;
         items.push({
@@ -239,7 +287,7 @@ export async function getAttentionSummary(
   }
 
   return {
-    items: items.slice(0, 6),
+    items: items.slice(0, 8),
     total: items.reduce((sum, i) => sum + i.count, 0),
     timezone,
     generatedAt: now.toISOString(),

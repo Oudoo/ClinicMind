@@ -14,6 +14,7 @@ import { TodayBoard } from "@/components/clinicmind/today-board";
 import { endOfDayInTz, startOfDayInTz } from "@/lib/time";
 import { getTenantTimezone, listAppointments } from "@/modules/appointments/service";
 import { toAppointmentDTO } from "@/modules/appointments/dto";
+import { withDepositsDue } from "@/modules/appointments/deposits";
 import { listInvoices } from "@/modules/finance/invoices";
 import { daySummaryText } from "@/modules/appointments/day-summary";
 
@@ -171,7 +172,7 @@ export default async function OverviewPage() {
             {/* A clinician's own next patient leads: the visit to start is one press away. */}
             {clinician ? <NextAppointmentHero tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
-              <TodayBoard appointments={todays.map(toAppointmentDTO)} timezone={timezone} now={now.toISOString()} canWrite={can(ctx.role, "appointments:write")} />
+              <TodayBoard appointments={await withDepositsDue(ctx.tenantId, ctx.role, todays.map(toAppointmentDTO), now)} timezone={timezone} now={now.toISOString()} canWrite={can(ctx.role, "appointments:write")} />
               <div className="space-y-4">
                 {unpaid ? (
                   <section aria-label="Invoices to collect" className="overflow-hidden rounded-lg border border-border bg-card" data-testid="unpaid-invoices">

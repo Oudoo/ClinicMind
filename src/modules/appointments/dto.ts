@@ -48,8 +48,18 @@ export interface AppointmentDTO {
   doctor: PersonSummaryDTO | null;
   /** What the patient owes now (negative: credit); only for the roles that take payments. */
   patientBalance?: number;
+  /** What is still to pay of the deposit its service asks for, while the visit is ahead; only for the roles that see accounts, and only when something is due. */
+  depositDue?: number;
   /** Present when one appointment is read (`GET /api/appointments/[id]`). */
   dictatedNotes?: AppointmentNoteDTO[];
+}
+
+/** A row of the calendar's waiting list: the booking, how to reach the patient and since when they wait. */
+export interface WaitingEntryDTO extends AppointmentDTO {
+  /** The number to call: the patient's phone, else their WhatsApp number. */
+  phone: string | null;
+  /** When they were put on the list (ISO). */
+  waitingSince: string;
 }
 
 /** What happened to the request that the patient confirm a moved time (PATCH /api/appointments/[id]). */

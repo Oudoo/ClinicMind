@@ -39,7 +39,9 @@ import type { ParsedSheet } from "./xlsx";
  * Nothing imported may message a patient on its own:
  *  - a booking still ahead is stamped as already reminded (the 48-hour and
  *    2-hour reminders go to the patient's phone when there is no WhatsApp
- *    number, so leaving WhatsApp empty is not enough);
+ *    number, so leaving WhatsApp empty is not enough), and as already asked
+ *    and reminded for its service's deposit: an unpaid one still shows under
+ *    Deposits to collect for the desk to chase by hand;
  *  - a booking cancelled or missed in the last two weeks carries no "changed
  *    on" time, which is what the recall sweep reads before it writes to a
  *    patient about a missed visit;
@@ -512,6 +514,8 @@ async function importAppointments(tenantId: string, sheet: ParsedSheet, options:
         // See the note at the top: nothing imported is reminded or flagged on its own.
         reminderSentAt: isAhead ? now : null,
         finalReminderSentAt: isAhead ? now : null,
+        depositRequestedAt: isAhead ? now : null,
+        depositReminderSentAt: isAhead ? now : null,
         lateFlaggedAt: !isAhead && AWAITED.includes(d.status) ? now : null,
         ...(d.createdAt ? { createdAt: d.createdAt } : {}),
       },
