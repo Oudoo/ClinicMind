@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Tests seed and inspect across clinics: the system connection, outside row-level security.
-import { systemDb as db } from "@/lib/db";
+import { systemDb as db, withTenant } from "@/lib/db";
 import { zonedParts } from "@/lib/time";
 import { POST as createAppointmentRoute } from "@/app/api/appointments/route";
 import { PATCH as patchAppointmentRoute } from "@/app/api/appointments/[id]/route";
@@ -500,7 +500,8 @@ describe.skipIf(!dbTestsEnabled)("deposits not paid yet", () => {
       // A deposit recorded in one clinic cannot name the other's booking.
       const crossed = await paymentRoute(request("/api/payments", { method: "POST", cookie: other.ownerCookie, body: { patientId: theirs.id, kind: "DEPOSIT", method: "CARD", amount: 500, appointmentId: visit.id } }));
       expect(crossed.status).toBe(404);
-      expect((await loadDeposits(c.id, { ids: [visit.id] })).get(visit.id)).toMatchObject({ paid: 0, due: 500 });
+      // Read as this clinic: the request above left the other clinic's scope behind, and row-level security hides this booking from it.
+      expect((await withTenant(c.id, () => loadDeposits(c.id, { ids: [visit.id] }))).get(visit.id)).toMatchObject({ paid: 0, due: 500 });
 
       // Nor can a booking name the other clinic's service.
       const booking = await createAppointmentRoute(
