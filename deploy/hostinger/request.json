@@ -1,6 +1,6 @@
 {
-  "action": "deploy",
+  "action": "status",
   "domain": "cm.growcdx.com",
   "app": ".hostinger/app",
-  "requestedAt": "2026-12-08T19:51:28Z"
+  "requestedAt": "2026-12-08T20:01:59Z"
 }

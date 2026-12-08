@@ -10,7 +10,8 @@ const ACCOUNTS = ["doctor@demo.clinic", "nurse@demo.clinic", "reception@demo.cli
 
 function watch(page: Page): string[] {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(`script error: ${e.message}`));
+  // Named with the page it happened on: a live check has no other way to say where.
+  page.on("pageerror", (e) => errors.push(`script error on ${new URL(page.url()).pathname}: ${e.message}`));
   page.on("response", (r) => {
     if (r.status() >= 500) errors.push(`${r.status()} ${new URL(r.url()).pathname}`);
   });
