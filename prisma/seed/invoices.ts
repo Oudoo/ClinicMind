@@ -84,7 +84,8 @@ export async function seedInvoices(ctx: SeedContext): Promise<void> {
   let issued = 0;
   for (const [key, group] of groups) {
     if (key === held) continue;
-    const day = group[0]!.chargedAt;
+    // After the day's last piece of work: an invoice (and its claim) never predates work it bills.
+    const day = group.reduce((latest, c) => (c.chargedAt > latest ? c.chargedAt : latest), group[0]!.chargedAt);
     const patientId = group[0]!.patientId;
     const language = ctx.patients.find((p) => p.id === patientId)?.language === "ar" ? "ar" : "en";
     await db.$transaction(async (tx) => {
