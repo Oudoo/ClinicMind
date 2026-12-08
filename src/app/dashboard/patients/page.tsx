@@ -3,7 +3,7 @@ import { Inbox } from "lucide-react";
 import { getActingContext } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { getTenantTimezone, listStaff } from "@/modules/appointments/service";
-import { historyLists, listOptionsFromQuery, listPatientTags, listPatients } from "@/modules/patients/service";
+import { historyLists, listOptionsFromQuery, listPatientTags, listPatients, patientReadAccess } from "@/modules/patients/service";
 import { listSavedViews } from "@/modules/patients/views";
 import { countPendingSubmissions } from "@/modules/intake/service";
 import { parsePatientListQuery, patientListHref, patientQueryParams, hasPatientFilters } from "@/modules/patients/filters";
@@ -36,9 +36,11 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
 
   const query = parsePatientListQuery(sp);
   const canWrite = can(ctx.role, "patients:write");
+  // The conditions column is clinical: it is read and shown only for those who read consultations.
+  const access = patientReadAccess(ctx.role);
   const timezone = await getTenantTimezone(ctx.tenantId);
   const [result, doctors, tags, views, pendingIntake] = await Promise.all([
-    listPatients(ctx.tenantId, listOptionsFromQuery(query, timezone)),
+    listPatients(ctx.tenantId, listOptionsFromQuery(query, timezone), access),
     listStaff(ctx.tenantId),
     listPatientTags(ctx.tenantId),
     ctx.userId ? listSavedViews(ctx.tenantId, ctx.userId) : Promise.resolve([]),
@@ -92,7 +94,7 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
                 <TH className={CELL}>Patient</TH>
                 <TH className={CELL}>Contact</TH>
                 <TH className={cn(CELL, "hidden md:table-cell")}>City and tags</TH>
-                <TH className={cn(CELL, "hidden xl:table-cell")}>Conditions</TH>
+                {access.clinical ? <TH className={cn(CELL, "hidden xl:table-cell")}>Conditions</TH> : null}
                 <TH className={cn(CELL, "hidden xl:table-cell")}>Last visit</TH>
                 <TH className={cn(CELL, "hidden lg:table-cell")}>Next appointment</TH>
               </TR>
@@ -141,16 +143,18 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
                       {!p.city && !p.tags.length ? <span className="text-muted-foreground">—</span> : null}
                     </TD>
                     {/* What the patient lives with is a fact of the record, not a warning: plain text. */}
-                    <TD className={cn(CELL, "hidden max-w-[16rem] xl:table-cell")}>
-                      {conditions.length ? (
-                        <span className="line-clamp-2" title={conditions.join(", ")}>
-                          {conditions.slice(0, 2).join(", ")}
-                          {conditions.length > 2 ? <span className="text-muted-foreground"> and {conditions.length - 2} more</span> : null}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </TD>
+                    {access.clinical ? (
+                      <TD className={cn(CELL, "hidden max-w-[16rem] xl:table-cell")}>
+                        {conditions.length ? (
+                          <span className="line-clamp-2" title={conditions.join(", ")}>
+                            {conditions.slice(0, 2).join(", ")}
+                            {conditions.length > 2 ? <span className="text-muted-foreground"> and {conditions.length - 2} more</span> : null}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TD>
+                    ) : null}
                     <TD className={cn(CELL, "hidden whitespace-nowrap tabular-nums xl:table-cell")}>
                       {p.lastVisitAt ? (
                         <>

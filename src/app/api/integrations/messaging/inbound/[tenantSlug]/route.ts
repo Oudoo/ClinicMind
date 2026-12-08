@@ -12,6 +12,7 @@ import {
   parseMetaDmPayload,
   parseMetaPayload,
   parseMetaStatuses,
+  scopeMetaDelivery,
   type DeliveryReceipt,
   type InboundMessage,
 } from "@/modules/messaging/inbound";
@@ -78,6 +79,9 @@ export async function GET(req: Request, { params }: Params) {
  * "whatsapp_business_account"`, `messages[]` and `statuses[]`), Messenger
  * (`object: "page"`) or Instagram (`object: "instagram"`), whose messages
  * open MESSENGER / INSTAGRAM threads keyed by the sender's page-scoped id.
+ * Of a Meta delivery only the parts that name the clinic's own phone number
+ * id, Page id or Instagram account id are taken; the rest is answered 200,
+ * stored nowhere and logged as a warning.
  * Rate-limited per tenant and capped at 1 MB; a bad or missing signature, an
  * unknown tenant and a missing integration all look the same (401). Retries
  * with the same message id are accepted once.
@@ -118,8 +122,17 @@ async function receive(req: Request, tenant: { id: string; slug: string }): Prom
     } else if (metaSignature) {
       const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
       if (integration.provider !== "whatsapp_cloud" || !appSecret || !signatureMatches(appSecret, raw, metaSignature)) return deny(401);
-      const json: unknown = JSON.parse(raw);
-      const object = json && typeof json === "object" ? (json as { object?: unknown }).object : undefined;
+      const delivered: unknown = JSON.parse(raw);
+      const object = delivered && typeof delivered === "object" ? (delivered as { object?: unknown }).object : undefined;
+      // The app secret is shared by every clinic on the Meta app, so the signature does not say whose
+      // delivery this is and the URL is only where it was sent: keep the parts that name this clinic's
+      // own number, Page or Instagram account. The rest is answered 200 below (Meta retries anything
+      // else) and stored nowhere.
+      const { payload: json, ignored } = scopeMetaDelivery(delivered, configOf(integration.config));
+      if (ignored.length) {
+        const named = [...new Set(ignored.map((part) => `${part.kind} ${part.id ?? "missing"}`))].slice(0, 5).join(", ");
+        console.warn(`[messaging] inbound delivery to ${tenant.slug} ignored: ${ignored.length} part(s) name an account this clinic has not connected (${named})`);
+      }
       if (object === "page" || object === "instagram") {
         // Messenger and Instagram DMs: same app, app secret and webhook; echoes and receipts are dropped by the parser.
         messages = parseMetaDmPayload(json);

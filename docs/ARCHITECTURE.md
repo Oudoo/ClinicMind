@@ -94,7 +94,8 @@ set a password. Tokens are stored hashed like sessions, issuing a new one
 replaces the previous unused one, and `POST /api/auth/password/reset` consumes
 the token atomically, sets the password, activates the user, revokes all their
 sessions and signs the caller in. Links go out through `lib/mailer.ts`
-(`SMTP_URL`, otherwise the server log); invitation links are also returned to
+(`SMTP_URL`; without it the message is logged in development and never in
+production); invitation links are also returned to
 the inviting administrator. Role ceiling: only a `SUPER_ADMIN` may invite
 another `SUPER_ADMIN` (`lib/auth/rbac.ts#grantableRoles`).
 

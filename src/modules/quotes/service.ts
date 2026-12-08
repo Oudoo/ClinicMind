@@ -979,9 +979,14 @@ export function toPublicQuote(quote: QuoteDTO): PublicQuoteDTO {
 
 async function resolveToken(token: string): Promise<{ id: string; tenantId: string } | null> {
   if (!looksLikeToken(token)) return null;
-  const found = await systemDb.quote.findUnique({ where: { shareTokenHash: hashToken(token, QUOTE_PURPOSE) }, select: { id: true, tenantId: true, status: true } });
+  const found = await systemDb.quote.findUnique({
+    where: { shareTokenHash: hashToken(token, QUOTE_PURPOSE) },
+    select: { id: true, tenantId: true, status: true, tenant: { select: { status: true, deletedAt: true } } },
+  });
   if (!found || found.status === "DRAFT") return null;
-  return found;
+  // A clinic that is not active serves no link: the same null an unknown token gets, so the link says nothing.
+  if (found.tenant.deletedAt || found.tenant.status !== "ACTIVE") return null;
+  return { id: found.id, tenantId: found.tenantId };
 }
 
 /** The quote behind a patient's link, or null. Public: the token is the only key. */

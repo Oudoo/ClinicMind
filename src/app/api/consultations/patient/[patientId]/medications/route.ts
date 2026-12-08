@@ -14,7 +14,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ patientI
     const { patientId } = await params;
     const ctx = await getActingContext(req);
     if (!ctx) return unauthorized();
-    assertCan(ctx.role, "patients:read");
+    // What a patient takes is clinical: reading patients alone (the front desk) is not enough.
+    assertCan(ctx.role, "consultations:read");
     return ok({ medications: await listActiveMedications(ctx.tenantId, patientId) });
   } catch (err) {
     return handleConsultationError(err);

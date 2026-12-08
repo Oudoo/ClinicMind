@@ -219,6 +219,66 @@ export function parseMetaDmPayload(payload: unknown): InboundMessage[] {
   return out;
 }
 
+// ── Whose delivery it is ─────────────────────────────────────────────────────
+
+/** The ids a clinic's Meta connection answers for (the same fields as its stored config). */
+export interface MetaAccountIds {
+  phoneNumberId?: string;
+  pageId?: string;
+  instagramAccountId?: string;
+}
+
+/** A part of a delivery that names another account: which kind of id, and the id (null when it named none). */
+export interface IgnoredMetaPart {
+  kind: "phone_number_id" | "page_id" | "instagram_account_id";
+  id: string | null;
+}
+
+const metaId = (value: unknown): string | null => (typeof value === "string" && value ? value : typeof value === "number" ? String(value) : null);
+
+/**
+ * The parts of a Meta delivery addressed to this clinic. Every clinic on the
+ * Meta app shares one app secret, so the signature says the delivery is
+ * Meta's, not whose it is: that is the phone number id of each WhatsApp
+ * change (`value.metadata.phone_number_id`), or the Page / Instagram account
+ * id of each Messenger / Instagram entry (`entry[].id`). A part whose id is
+ * not the clinic's own, or that names none, or for a kind the clinic has not
+ * connected, is left out and reported in `ignored`.
+ */
+export function scopeMetaDelivery(payload: unknown, own: MetaAccountIds): { payload: unknown; ignored: IgnoredMetaPart[] } {
+  const ignored: IgnoredMetaPart[] = [];
+  if (!payload || typeof payload !== "object") return { payload, ignored };
+  const root = payload as { object?: unknown; entry?: unknown };
+  const entries: unknown[] = Array.isArray(root.entry) ? root.entry : [];
+
+  if (root.object === "page" || root.object === "instagram") {
+    const kind = root.object === "page" ? "page_id" : "instagram_account_id";
+    const mine = root.object === "page" ? own.pageId : own.instagramAccountId;
+    const kept = entries.filter((entry) => {
+      const id = metaId((entry as { id?: unknown } | null)?.id);
+      if (mine && id === mine) return true;
+      ignored.push({ kind, id });
+      return false;
+    });
+    return { payload: { ...root, entry: kept }, ignored };
+  }
+
+  const kept: unknown[] = [];
+  for (const entry of entries) {
+    const changes: unknown[] = Array.isArray((entry as { changes?: unknown } | null)?.changes) ? (entry as { changes: unknown[] }).changes : [];
+    const mine = changes.filter((change) => {
+      const value = (change as { value?: { metadata?: { phone_number_id?: unknown }; messages?: unknown; statuses?: unknown } } | null)?.value;
+      const id = metaId(value?.metadata?.phone_number_id);
+      if (own.phoneNumberId && id === own.phoneNumberId) return true;
+      // Account-level notices (a template's review, a quality rating) name no number and carry nothing to store: not worth a warning.
+      if (Array.isArray(value?.messages) || Array.isArray(value?.statuses)) ignored.push({ kind: "phone_number_id", id });
+      return false;
+    });
+    if (mine.length) kept.push({ ...(entry as object), changes: mine });
+  }
+  return { payload: { ...root, entry: kept }, ignored };
+}
+
 export interface InboundResult {
   conversationId: string;
   messageId: string;

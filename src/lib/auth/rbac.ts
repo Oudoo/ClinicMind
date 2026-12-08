@@ -336,6 +336,19 @@ export function assertCanApproveEvidence(actor: { role: UserRole; isClinician: b
   }
 }
 
+/**
+ * May `actor` give the clinician mark to an account of role `targetRole`?
+ * On a doctor or a nurse the mark is part of the job, and whoever manages
+ * users gives it. On any other role it is what lets an administrative account
+ * sign clinical records, so nobody hands it out without holding it: a
+ * non-clinician manager could otherwise invite a second owner with the mark,
+ * open the invitation link and sign. Callers check `users:manage` first;
+ * taking a mark away is never a grant.
+ */
+export function canGrantClinicianMark(actor: { isClinician: boolean }, targetRole: UserRole): boolean {
+  return targetRole === "DOCTOR" || targetRole === "NURSE" || actor.isClinician;
+}
+
 export class RbacError extends Error {
   readonly status = 403;
   constructor(message: string) {

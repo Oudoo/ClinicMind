@@ -60,7 +60,7 @@ export async function runDailyDigest(now: Date = new Date()): Promise<string> {
       if (!unread.length) continue;
       const mail = buildDigestEmail({ recipient: user, clinicName: tenant.name, unread, now });
       try {
-        await sendMail({ to: user.email, ...mail });
+        await sendMail({ kind: "digest", to: user.email, ...mail });
       } catch (err) {
         console.error("[notifications] digest e-mail failed", err);
         continue;

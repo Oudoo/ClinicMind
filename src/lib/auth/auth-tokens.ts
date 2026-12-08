@@ -106,9 +106,15 @@ export async function setPasswordWithToken(
   if (consumed.count === 0) return { ok: false, reason: "used" };
 
   const passwordHash = await hashPassword(password);
-  const user = await systemDb.user.update({
-    where: { id: lookup.user.id },
+  // The account was checked when the link was looked up; it may have been disabled since
+  // (hashing takes a moment). Activating it here would undo that, so the write carries the check.
+  const activated = await systemDb.user.updateMany({
+    where: { id: lookup.user.id, deletedAt: null, status: { not: "DISABLED" } },
     data: { passwordHash, status: "ACTIVE" },
+  });
+  if (activated.count === 0) return { ok: false, reason: "invalid" };
+  const user = await systemDb.user.findUniqueOrThrow({
+    where: { id: lookup.user.id },
     select: { id: true, tenantId: true, email: true, status: true },
   });
 
@@ -144,6 +150,7 @@ export async function inviteUser(user: {
 }): Promise<IssuedAuthToken> {
   const issued = await issueAuthToken(user.id, "INVITE");
   await sendMail({
+    kind: "invitation",
     to: user.email,
     subject: `You have been invited to ${user.tenantName} on ClinicMind`,
     text:
@@ -209,6 +216,7 @@ export async function requestPasswordReset(input: {
     }
     const issued = await issueAuthToken(user.id, "PASSWORD_RESET");
     await sendMail({
+      kind: "password_reset",
       to: user.email,
       subject: `Reset your ${user.tenant.name} ClinicMind password`,
       text:

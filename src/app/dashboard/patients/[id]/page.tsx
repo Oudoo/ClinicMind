@@ -9,7 +9,7 @@ import { db, withTenant } from "@/lib/db";
 import { getActingContext } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { clientIp, userAgent } from "@/lib/auth/request";
-import { getPatient, historyLists } from "@/modules/patients/service";
+import { getPatient, historyLists, patientReadAccess } from "@/modules/patients/service";
 import { auditHref } from "@/modules/audit/query";
 import { recordPatientView } from "@/modules/audit/views";
 import { ageFrom, cn, formatCalendarDate, formatDate, formatNumber, formatTime, initials } from "@/lib/utils";
@@ -50,13 +50,14 @@ const SHOWN_BY_NEXT_CARD = 4;
 
 /** One session lookup and one patient read per request, shared by the title and the page. */
 const actingContext = cache(() => getActingContext());
-const loadPatient = cache((tenantId: string, id: string) => getPatient(tenantId, id));
+// Keyed by the capability too, so the title and the page share one read made with the reader's own access.
+const loadPatient = cache((tenantId: string, id: string, clinical: boolean) => getPatient(tenantId, id, { clinical }));
 
 /** The browser tab shows the patient's name (audit: it showed the record id). */
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   const ctx = await actingContext();
-  const patient = ctx ? await loadPatient(ctx.tenantId, id) : null;
+  const patient = ctx ? await loadPatient(ctx.tenantId, id, patientReadAccess(ctx.role).clinical) : null;
   return { title: patient ? patient.fullName : "Patient" };
 }
 
@@ -64,6 +65,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
  * One patient's record. The header says who they are; the overview opens on what is next
  * (the next appointment, the recalls), then the clinical facts, then money and plans; the
  * other tabs hold the history (timeline, visits), the account and the documents.
+ * The clinical facts, the medications and the visits are read and shown only for those
+ * who read consultations; the front desk gets the rest of the page.
  */
 export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
@@ -73,7 +76,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const ctx = await actingContext();
   if (!ctx) return null;
 
-  const patient = await loadPatient(ctx.tenantId, id);
+  const patient = await loadPatient(ctx.tenantId, id, patientReadAccess(ctx.role).clinical);
   if (!patient) notFound();
 
   // Opening a record is logged (who, when, from where) once the page has been sent.
@@ -91,11 +94,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
   const archived = patient.deletedAt !== null;
   const canWrite = can(ctx.role, "patients:write");
-  const history = historyLists(patient.medicalHistory);
+  // Absent for a reader without clinical access: the service did not read them.
+  const history = patient.clinical ? historyLists(patient.medicalHistory) : null;
   const age = ageFrom(patient.dateOfBirth);
-  const activeMeds = patient.medications.filter((m) => m.active);
-  const stoppedMeds = patient.medications.filter((m) => !m.active);
-  const lastVisit = patient.visits[0] ?? null;
+  const activeMeds = patient.clinical ? patient.medications.filter((m) => m.active) : [];
+  const stoppedMeds = patient.clinical ? patient.medications.filter((m) => !m.active) : [];
   const visits = patient._count.visits;
   // What the patient owes and who pays for them: for the roles that take payments and the owner.
   const seesAccounts = canSeeAccounts(ctx.role);
@@ -133,7 +136,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const upcoming = patient.upcomingAppointments;
   const showUpcoming = upcoming.length > SHOWN_BY_NEXT_CARD || upcoming.some((a) => !(LIVE_STATUSES as readonly string[]).includes(a.status));
 
-  const visitRows: VisitRow[] = [
+  const visitRows: VisitRow[] = !patient.clinical ? [] : [
     ...patient.visits.map(
       (v): VisitRow => ({
         id: `visit-${v.id}`,
@@ -162,7 +165,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     .filter(Boolean)
     .join(" · ");
   const seen = [
-    visits ? `${visits} ${visits === 1 ? "visit" : "visits"}${lastVisit ? `, the last on ${formatDate(lastVisit.createdAt)}` : ""}` : "No visit yet",
+    visits ? `${visits} ${visits === 1 ? "visit" : "visits"}${patient.lastVisitAt ? `, the last on ${formatDate(patient.lastVisitAt)}` : ""}` : "No visit yet",
     `registered ${formatDate(patient.createdAt)}`,
   ].join(" · ");
 
@@ -277,14 +280,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
       <Tabs
         defaultValue={
-          asked === "account" && seesAccounts ? "account" : asked === "timeline" || asked === "visits" || asked === "documents" || asked === "procedures" || asked === "appointments" ? asked : "overview"
+          asked === "account" && seesAccounts ? "account" : asked === "timeline" || (asked === "visits" && patient.clinical) || asked === "documents" || asked === "procedures" || asked === "appointments" ? asked : "overview"
         }
       >
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="appointments">Appointments</TabsTrigger>
           <TabsTrigger value="timeline">Timeline</TabsTrigger>
-          <TabsTrigger value="visits">Visits &amp; consultations</TabsTrigger>
+          {patient.clinical ? <TabsTrigger value="visits">Visits &amp; consultations</TabsTrigger> : null}
           <TabsTrigger value="procedures">Procedures &amp; payments</TabsTrigger>
           {seesAccounts ? <TabsTrigger value="account">Account</TabsTrigger> : null}
           <TabsTrigger value="documents">Documents</TabsTrigger>
@@ -326,53 +329,57 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             </div>
 
             <div className="space-y-4 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-              <Card>
-                <SectionTitle title="Medical history" action={canWrite && !archived ? <MedicalHistoryEditor patientId={patient.id} history={history} /> : null} />
-                <dl className="mt-3 divide-y divide-border">
-                  <FactRow label="Chronic conditions" items={history.chronicConditions} />
-                  <FactRow label="Allergies" items={history.allergies} />
-                  <FactRow label="Diagnoses" items={history.diagnoses} />
-                  <FactRow label="Surgeries" items={history.surgeries} />
-                </dl>
-              </Card>
+              {history ? (
+                <Card>
+                  <SectionTitle title="Medical history" action={canWrite && !archived ? <MedicalHistoryEditor patientId={patient.id} history={history} /> : null} />
+                  <dl className="mt-3 divide-y divide-border">
+                    <FactRow label="Chronic conditions" items={history.chronicConditions} />
+                    <FactRow label="Allergies" items={history.allergies} />
+                    <FactRow label="Diagnoses" items={history.diagnoses} />
+                    <FactRow label="Surgeries" items={history.surgeries} />
+                  </dl>
+                </Card>
+              ) : null}
 
-              <Card className="overflow-hidden p-0">
-                <div className="px-5 pt-5">
-                  <SectionTitle
-                    title="Medications"
-                    description={activeMeds.length ? `${activeMeds.length} active, prescribed when a consultation was signed.` : "Prescribed when a consultation is signed."}
-                  />
-                </div>
-                {activeMeds.length ? (
-                  <Table className="mt-4">
-                    <THead>
-                      <TR className="hover:bg-transparent">
-                        <TH>Medication</TH>
-                        <TH>Dosage</TH>
-                        <TH className="hidden sm:table-cell">Frequency</TH>
-                        <TH className="hidden md:table-cell">Since</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {activeMeds.map((m) => (
-                        <TR key={m.id}>
-                          <TD className="font-medium">{m.name}</TD>
-                          <TD className="text-muted-foreground">{m.dosage ?? "—"}</TD>
-                          <TD className="hidden text-muted-foreground sm:table-cell">{m.frequency ?? "—"}</TD>
-                          <TD className="hidden whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">{m.startDate ? formatDate(m.startDate) : "—"}</TD>
+              {patient.clinical ? (
+                <Card className="overflow-hidden p-0">
+                  <div className="px-5 pt-5">
+                    <SectionTitle
+                      title="Medications"
+                      description={activeMeds.length ? `${activeMeds.length} active, prescribed when a consultation was signed.` : "Prescribed when a consultation is signed."}
+                    />
+                  </div>
+                  {activeMeds.length ? (
+                    <Table className="mt-4">
+                      <THead>
+                        <TR className="hover:bg-transparent">
+                          <TH>Medication</TH>
+                          <TH>Dosage</TH>
+                          <TH className="hidden sm:table-cell">Frequency</TH>
+                          <TH className="hidden md:table-cell">Since</TH>
                         </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                ) : (
-                  <p className="px-5 pb-5 pt-3 text-sm text-muted-foreground">No active medication.</p>
-                )}
-                {stoppedMeds.length ? (
-                  <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-                    Stopped: {stoppedMeds.map((m) => `${m.name}${m.stoppedAt ? ` (${formatDate(m.stoppedAt)})` : ""}`).join(", ")}
-                  </p>
-                ) : null}
-              </Card>
+                      </THead>
+                      <TBody>
+                        {activeMeds.map((m) => (
+                          <TR key={m.id}>
+                            <TD className="font-medium">{m.name}</TD>
+                            <TD className="text-muted-foreground">{m.dosage ?? "—"}</TD>
+                            <TD className="hidden text-muted-foreground sm:table-cell">{m.frequency ?? "—"}</TD>
+                            <TD className="hidden whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">{m.startDate ? formatDate(m.startDate) : "—"}</TD>
+                          </TR>
+                        ))}
+                      </TBody>
+                    </Table>
+                  ) : (
+                    <p className="px-5 pb-5 pt-3 text-sm text-muted-foreground">No active medication.</p>
+                  )}
+                  {stoppedMeds.length ? (
+                    <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+                      Stopped: {stoppedMeds.map((m) => `${m.name}${m.stoppedAt ? ` (${formatDate(m.stoppedAt)})` : ""}`).join(", ")}
+                    </p>
+                  ) : null}
+                </Card>
+              ) : null}
 
               <PatientLabCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientConciergeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
@@ -480,11 +487,13 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </Card>
         </TabsContent>
 
-        <TabsContent value="visits">
-          <Card className="overflow-hidden p-0">
-            <PatientVisitsTable rows={visitRows} />
-          </Card>
-        </TabsContent>
+        {patient.clinical ? (
+          <TabsContent value="visits">
+            <Card className="overflow-hidden p-0">
+              <PatientVisitsTable rows={visitRows} />
+            </Card>
+          </TabsContent>
+        ) : null}
 
         {seesAccounts ? (
           <TabsContent value="account">

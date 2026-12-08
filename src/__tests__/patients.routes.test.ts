@@ -87,7 +87,8 @@ describe.skipIf(!dbTestsEnabled)("patients routes", () => {
       expect(page1).toMatchObject({ total: 3, page: 1, pageSize: 2 });
       expect(page1.patients.map((p) => p.fullName)).toEqual(["Mohamed Saleh", "Sara Ibrahim"]);
       expect(page1.patients[0]).toMatchObject({ _count: { appointments: 0, visits: 0 } });
-      expect(page1.patients[0]?.medicalHistory).toBeTruthy();
+      // The list here is read by a receptionist: no clinical content (see tenancy/stage0-clinical-read.test.ts).
+      expect(page1.patients[0]).not.toHaveProperty("medicalHistory");
 
       const page2 = await listed("?pageSize=2&page=2", cookie);
       expect(page2).toMatchObject({ total: 3, page: 2, pageSize: 2 });

@@ -22,7 +22,7 @@ Copy `.env.example` to `.env`. Required in production:
 - `DB_TENANT_POOL_SIZE` (3), `DB_TENANT_POOLS` (20) — each clinic gets its own small connection pool (its connections carry the clinic); past `DB_TENANT_POOLS`, pools idle for five minutes are closed. Keep size × pools well under Postgres's `max_connections` (100 by default), leaving room for the owner connection.
 - `APP_URL`, `ROOT_DOMAIN` — public URL and the domain tenant subdomains hang off.
 - One of `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` for live AI; model ids and `AI_TIMEOUT_MS` are configurable.
-- `SMTP_URL`, `MAIL_FROM` — invitation and password-reset e-mails (otherwise links are printed to the server log).
+- `SMTP_URL`, `MAIL_FROM` — invitation and password-reset e-mails. Without them nothing is sent and, in production, no link is logged (one `[mail]` line names the kind of message and a masked address): hand an invitation link over yourself; a password reset cannot be delivered.
 
 ## 3. Run locally (developer)
 
@@ -108,7 +108,7 @@ migration must be undone.
 
 - Rotate `AUTH_SECRET` to invalidate every staff session at once (users sign in again). Rotate `EMBED_SIGNING_SECRET` to invalidate every embed token.
 - Each tenant's embed secret is stored hashed; rotate it from **Settings → Embed**; the old one stops working immediately.
-- Staff offboarding: set the user to `DISABLED` (Settings → Team); their sessions stop resolving on the next request.
+- Staff offboarding: disable the account in **Settings → Team**. The person is signed out everywhere at once and cannot sign in, reset a password or accept an invitation until the account is enabled again. A clinic's only active owner cannot be disabled; make someone else an owner first.
 - Rate limits: sign-in 30/IP and 10/e-mail per 15 min, account lockout after 10 failures; API 600 requests / 5 min per client address, AI endpoints 40, token minting 60. Behind a reverse proxy the client address is the first `X-Forwarded-For` hop, so the proxy must set it (Caddy does).
 
 ## 8. Monitoring

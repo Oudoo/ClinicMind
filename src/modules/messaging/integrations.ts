@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { db } from "@/lib/db";
+import { db, systemDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { audit } from "@/lib/audit";
 import { requireTenantPatient } from "@/lib/tenant-scope";
@@ -111,7 +111,60 @@ function auditableConfig(config: IntegrationConfig) {
   };
 }
 
-/** Set the provider and its config; `enabled` defaults to on when the provider has what it needs. */
+const META_ID_FIELDS = ["phoneNumberId", "pageId", "instagramAccountId"] as const;
+type MetaIdField = (typeof META_ID_FIELDS)[number];
+const META_ID_WORDS: Record<MetaIdField, string> = { phoneNumberId: "phone number id", pageId: "Page ID", instagramAccountId: "Instagram account ID" };
+
+/** The id is connected at another clinic. The message never says which. */
+export class ChannelIdTakenError extends Error {
+  readonly status = 409;
+  readonly code = "channel_id_taken";
+  constructor(readonly field: MetaIdField) {
+    super(`That ${META_ID_WORDS[field]} is already connected to another clinic. Check the id in your Meta Business settings.`);
+    this.name = "ChannelIdTakenError";
+  }
+}
+
+/**
+ * Save a WhatsApp Cloud connection only if none of its Meta ids is connected
+ * at another clinic. The access token is the server's, not the clinic's, and
+ * inbound deliveries are told apart by these ids alone, so a clinic that
+ * could enter another's number would send as that clinic and receive its
+ * messages.
+ *
+ * The one cross-clinic read of this module, on the system connection (a
+ * clinic's own connection cannot see another's row): it answers "taken or
+ * not" and nothing else leaves it. The save runs while the lock is held, so
+ * of two clinics saving the same id at once the second waits and is refused.
+ */
+async function saveIfMetaIdsFree<T>(tenantId: string, config: IntegrationConfig, save: () => Promise<T>): Promise<T> {
+  const mine = META_ID_FIELDS.flatMap((field) => (config[field] ? [{ field, id: config[field] }] : []));
+  if (!mine.length) return save();
+  const ids = [...new Set(mine.map((m) => m.id))].sort();
+  return systemDb.$transaction(async (sys) => {
+    for (const id of ids) await sys.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`channel-id:${id}`}))`;
+    const others = await sys.channelIntegration.findMany({
+      where: {
+        tenantId: { not: tenantId },
+        provider: "whatsapp_cloud",
+        tenant: { deletedAt: null },
+        // Meta's ids are unique across numbers, Pages and accounts: an id held in any slot elsewhere is taken.
+        OR: META_ID_FIELDS.flatMap((path) => ids.map((id) => ({ config: { path: [path], equals: id } }))),
+      },
+      select: { config: true },
+    });
+    const taken = new Set(others.flatMap((row) => META_ID_FIELDS.map((field) => configOf(row.config)[field])));
+    const clash = mine.find((m) => taken.has(m.id));
+    if (clash) throw new ChannelIdTakenError(clash.field);
+    return save();
+  });
+}
+
+/**
+ * Set the provider and its config; `enabled` defaults to on when the provider has what it needs.
+ * A WhatsApp Cloud connection whose phone number id, Page ID or Instagram account ID is connected
+ * at another clinic is refused (`ChannelIdTakenError`, 409 `channel_id_taken`).
+ */
 export async function updateIntegration(tenantId: string, tenantSlug: string, rawInput: unknown, actor: Actor = {}): Promise<IntegrationStatusDTO> {
   const input = IntegrationInput.parse(rawInput);
   const existing = await db.channelIntegration.findUnique({ where: { tenantId_channel: { tenantId, channel: "WHATSAPP" } } });
@@ -140,11 +193,14 @@ export async function updateIntegration(tenantId: string, tenantSlug: string, ra
     if (!next.outboundUrl) throw new z.ZodError([{ code: "custom", path: ["outboundUrl"], message: "An outbound URL is required", input: undefined }]);
   }
   const enabled = input.enabled ?? input.provider !== "manual";
-  const row = await db.channelIntegration.upsert({
-    where: { tenantId_channel: { tenantId, channel: "WHATSAPP" } },
-    create: { tenantId, channel: "WHATSAPP", provider: input.provider, config: next as object, enabled },
-    update: { provider: input.provider, config: next as object, enabled },
-  });
+  const save = () =>
+    db.channelIntegration.upsert({
+      where: { tenantId_channel: { tenantId, channel: "WHATSAPP" } },
+      create: { tenantId, channel: "WHATSAPP", provider: input.provider, config: next as object, enabled },
+      update: { provider: input.provider, config: next as object, enabled },
+    });
+  // Only a WhatsApp Cloud connection uses the ids: the other providers keep them stored, unused and unclaimed.
+  const row = input.provider === "whatsapp_cloud" ? await saveIfMetaIdsFree(tenantId, next, save) : await save();
   await audit({
     tenantId,
     actorId: actor.id,

@@ -25,8 +25,14 @@ import { createTenant, createUser, dbTestsEnabled, deleteTenants, request, sessi
 
 const STRICT = { strict: true };
 
+/** The clinic's own number on the Meta app: a delivery is taken only when it names it. */
+const PHONE_NUMBER_ID = "109876543210";
+
 function metaDelivery(value: Record<string, unknown>) {
-  return { object: "whatsapp_business_account", entry: [{ id: "WABA", changes: [{ field: "messages", value: { messaging_product: "whatsapp", ...value } }] }] };
+  return {
+    object: "whatsapp_business_account",
+    entry: [{ id: "WABA", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { display_phone_number: "20100000000", phone_number_id: PHONE_NUMBER_ID }, ...value } }] }],
+  };
 }
 
 describe("objection tagger (pure)", () => {
@@ -331,7 +337,7 @@ describe.skipIf(!dbTestsEnabled)("messaging", () => {
       // Not a WhatsApp Cloud integration yet: Meta's signature is not accepted.
       expect((await post(a.slug, raw, { "x-hub-signature-256": signBody("meta-app-secret", raw) })).status).toBe(401);
       const original = await db.channelIntegration.findUniqueOrThrow({ where: { tenantId_channel: { tenantId: a.id, channel: "WHATSAPP" } } });
-      await db.channelIntegration.update({ where: { id: original.id }, data: { provider: "whatsapp_cloud" } });
+      await db.channelIntegration.update({ where: { id: original.id }, data: { provider: "whatsapp_cloud", config: { ...(original.config as object), phoneNumberId: PHONE_NUMBER_ID } } });
       try {
         expect((await post(a.slug, raw, { "x-hub-signature-256": signBody("another-secret", raw) })).status).toBe(401);
         const res = await post(a.slug, raw, { "x-hub-signature-256": signBody("meta-app-secret", raw) });
@@ -348,7 +354,7 @@ describe.skipIf(!dbTestsEnabled)("messaging", () => {
         delete process.env.WHATSAPP_APP_SECRET;
         expect((await post(a.slug, raw, { "x-hub-signature-256": signBody("meta-app-secret", raw) })).status).toBe(401);
       } finally {
-        await db.channelIntegration.update({ where: { id: original.id }, data: { provider: original.provider, enabled: original.enabled } });
+        await db.channelIntegration.update({ where: { id: original.id }, data: { provider: original.provider, enabled: original.enabled, config: original.config as object } });
       }
     });
   });

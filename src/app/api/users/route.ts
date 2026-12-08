@@ -3,10 +3,11 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { handleApiError, ok, unauthorized } from "@/lib/api";
-import { assertCan, grantableRoles } from "@/lib/auth/rbac";
+import { assertCan, canGrantClinicianMark, grantableRoles } from "@/lib/auth/rbac";
 import { getActingContext } from "@/lib/auth/session";
 import { inviteUser } from "@/lib/auth/auth-tokens";
 import { clientIp, crossOriginRejected, isSameOrigin, normalizeEmail } from "@/lib/auth/request";
+import { delegationCeiling } from "./_lib/refusals";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ const InviteInput = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
   role: z.enum(["SUPER_ADMIN", "CLINIC_OWNER", "DOCTOR", "NURSE", "RECEPTIONIST", "ASSISTANT"]),
   clinicId: z.string().optional(),
-  /** Defaults to true for doctors; the owner sets it for anyone else who signs clinical records. */
+  /** Defaults to true for doctors; on an owner, a receptionist or an assistant only a clinician sets it. */
   isClinician: z.boolean().optional(),
 });
 
@@ -50,7 +51,9 @@ export async function GET(req: Request) {
 /**
  * Invite a staff member: creates an INVITED user in the acting tenant and
  * e-mails a single-use link to set their password. The link is also returned
- * so the administrator can hand it over directly.
+ * so the administrator can hand it over directly. 403 `delegation_ceiling`
+ * when an inviter who is not a clinician asks for the clinician mark on a
+ * role other than doctor or nurse.
  */
 export async function POST(req: Request) {
   try {
@@ -63,6 +66,9 @@ export async function POST(req: Request) {
     if (!grantableRoles(ctx.role).includes(input.role)) {
       return NextResponse.json({ error: "role_not_grantable" }, { status: 403 });
     }
+    const isClinician = input.isClinician ?? input.role === "DOCTOR";
+    // The invitation link comes back to the inviter: a mark on the new account is a mark in their hands.
+    if (isClinician && !canGrantClinicianMark(ctx, input.role)) return delegationCeiling();
 
     const email = normalizeEmail(input.email);
     const existing = await db.user.findFirst({
@@ -87,7 +93,7 @@ export async function POST(req: Request) {
         fullName: input.fullName,
         role: input.role,
         status: "INVITED",
-        isClinician: input.isClinician ?? input.role === "DOCTOR",
+        isClinician,
       },
       select: userSelect,
     });
