@@ -12,6 +12,7 @@ import {
 } from "@/lib/time";
 import { countWaitingList, getTenantTimezone, getWorkingHours, listAppointments, listStaff, listWaitingList } from "@/modules/appointments/service";
 import { toAppointmentDTO } from "@/modules/appointments/dto";
+import { withDepositsDue } from "@/modules/appointments/deposits";
 import { clinicDayLabel } from "@/modules/appointments/rules";
 import { withPatientBalances } from "@/modules/finance/ledger";
 import { AppointmentCalendar, type CalendarView } from "@/components/clinicmind/appointment-calendar";
@@ -90,7 +91,7 @@ export default async function AppointmentsPage({
       todayKey={todayKey}
       rangeLabel={rangeLabel}
       days={days}
-      appointments={await withPatientBalances(ctx.tenantId, ctx.role, appointments.map(toAppointmentDTO))}
+      appointments={await withDepositsDue(ctx.tenantId, ctx.role, await withPatientBalances(ctx.tenantId, ctx.role, appointments.map(toAppointmentDTO)), now)}
       waiting={waiting.map((w) => ({
         ...toAppointmentDTO({ ...w, patient: { id: w.patient.id, fullName: w.patient.fullName } }),
         phone: w.patient.phone ?? w.patient.whatsapp,

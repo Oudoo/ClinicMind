@@ -48,6 +48,8 @@ export interface AppointmentDTO {
   doctor: PersonSummaryDTO | null;
   /** What the patient owes now (negative: credit); only for the roles that take payments. */
   patientBalance?: number;
+  /** What is still to pay of the deposit its service asks for, while the visit is ahead; only for the roles that see accounts, and only when something is due. */
+  depositDue?: number;
   /** Present when one appointment is read (`GET /api/appointments/[id]`). */
   dictatedNotes?: AppointmentNoteDTO[];
 }

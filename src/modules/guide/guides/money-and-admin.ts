@@ -101,6 +101,28 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     related: ["take-payment"],
   },
   {
+    id: "collect-deposits",
+    title: "Collect deposits not paid yet",
+    area: "Money",
+    asks: ["Which appointments still need a deposit?", "deposit not paid yet", "take a deposit for an appointment", "remind a patient to pay the deposit", "العربون", "مين لسه مدفعش العربون"],
+    keywords: ["deposit", "deposits", "unpaid", "collect", "remind", "down payment"],
+    start: { href: "/dashboard/finance/deposits", label: "Deposits to collect" },
+    steps: [
+      { text: "Open Deposits to collect. It lists the upcoming appointments whose service needs a deposit that is not paid in full, the soonest first.", href: "/dashboard/finance/deposits" },
+      { text: "When the patient pays, click Take the deposit on their row. The payment form opens as a deposit with the amount due filled in. Choose the method and save." },
+      { text: "To ask the patient again, click Remind now. It can be sent once every 12 hours for the same appointment." },
+    ],
+    notes: [
+      "An appointment needs a deposit when a service with a deposit is chosen on it (Service, in New appointment). The deposit amount is set on the service, in Settings, Services.",
+      "Once the deposit is recorded, the appointment leaves the list and its Deposit due badge in the calendar goes. There is nothing else to tick.",
+      "The patient is asked on WhatsApp when the appointment is booked and again a few days before it. The owner can switch this off or change the days in Settings, Reminders.",
+      "With no WhatsApp channel connected the row says Not sent: no channel. The message is on the patient's conversation for you to send or read out.",
+      "Appointments brought in by an import are never messaged on their own: they show here for you to chase.",
+    ],
+    access: { anyOf: ["payments:write"], who: TILL },
+    related: ["take-payment", "book-appointment"],
+  },
+  {
     id: "review-not-billed",
     title: "Check work that wasn't billed",
     area: "Money",

@@ -5,6 +5,7 @@ import { notify } from "@/modules/notifications/service";
 import { getTenantTimezone } from "./service";
 import { NO_SHOW_FLAG_AFTER_MINUTES } from "./transitions";
 import { sendAppointmentReminders } from "./reminders";
+import { sendDepositRequests } from "./deposits";
 
 /**
  * Background jobs of the appointments module. Registered in modules/jobs/registry.ts;
@@ -108,6 +109,15 @@ export const jobs: Job[] = [
     async run({ now }) {
       const r = await sendAppointmentReminders(now);
       return `${r.sent} reminder(s) sent, ${r.failed} failed, ${r.flagged} unconfirmed visit(s) flagged across ${r.tenants} tenant(s)`;
+    },
+  },
+  {
+    // Deposits not paid yet: the patient asked when the booking is made and again before the visit, the desk told once (deposits.ts).
+    name: "appointments-deposits",
+    everyMinutes: 5,
+    async run({ now }) {
+      const r = await sendDepositRequests(now);
+      return `${r.requested} deposit request(s) and ${r.reminded} reminder(s) sent, ${r.failed} failed, ${r.flagged} told to the desk across ${r.tenants} tenant(s)`;
     },
   },
 ];

@@ -2,6 +2,7 @@ import type { Prisma, UserRole } from "@prisma/client";
 import { db, notDeleted } from "@/lib/db";
 import { dateKeyInTz, endOfDayInTz, formatDateInTz, formatDateTimeInTz, formatTimeInTz, isSameDayInTz, startOfDayInTz } from "@/lib/time";
 import { can, type Permission } from "@/lib/auth/rbac";
+import { countDepositsToCollect, DEPOSITS_HREF } from "@/modules/appointments/deposits";
 import { getTenantTimezone, WAITING_LIST_HREF } from "@/modules/appointments/service";
 
 /**
@@ -10,7 +11,7 @@ import { getTenantTimezone, WAITING_LIST_HREF } from "@/modules/appointments/ser
  * by GET /api/notifications/attention. Role-aware: an owner sees the clinic,
  * a doctor their own escalations and drafts, the desk the queue it works.
  */
-export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "waitingList" | "intake" | "unread";
+export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "depositsDue" | "waitingList" | "intake" | "unread";
 export type AttentionTone = "default" | "warning" | "danger";
 
 export interface AttentionItem {
@@ -36,21 +37,21 @@ export interface AttentionSummary {
 
 export const REVIEW_PENDING_AFTER_HOURS = 24;
 
-const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "waitingList", "intake", "unread"];
+const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "depositsDue", "waitingList", "intake", "unread"];
 
 const SCOPES: Record<UserRole, readonly AttentionKey[]> = {
   SUPER_ADMIN: ALL_KEYS,
   CLINIC_OWNER: ALL_KEYS,
   // Clinicians: what blocks their own patients and their own signatures.
   DOCTOR: ["escalations", "reviewPending", "waitingList", "unread"],
-  NURSE: ["late", "staleShift", "escalations", "followUps", "waitingList", "intake", "unread"],
-  // The desk: who is late, its own drawer, then the follow-up queue, no-shows, the waiting list and onboarding forms.
-  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "waitingList", "intake", "unread"],
+  NURSE: ["late", "staleShift", "escalations", "followUps", "depositsDue", "waitingList", "intake", "unread"],
+  // The desk: who is late, its own drawer, then the follow-up queue, no-shows, deposits to collect, the waiting list and onboarding forms.
+  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "depositsDue", "waitingList", "intake", "unread"],
   ASSISTANT: ["waitingList", "unread"],
 };
 
 /** Lines that follow a permission, whatever the role's list says: the page they open asks for the same one. */
-const NEEDS: Partial<Record<AttentionKey, Permission>> = { waitingList: "appointments:read" };
+const NEEDS: Partial<Record<AttentionKey, Permission>> = { waitingList: "appointments:read", depositsDue: "payments:write" };
 
 /** Which lines a role sees, in display order. */
 export function attentionKeysFor(role: UserRole): readonly AttentionKey[] {
@@ -111,6 +112,9 @@ export async function getAttentionSummary(
     // The person's own drawer left open from an earlier day: no cash is taken until it is closed.
     want("staleShift") && userId ? db.cashShift.findFirst({ where: { tenantId, userId, status: "OPEN", openedAt: { lt: dayStart } }, select: { openedAt: true } }) : null,
   ]);
+
+  // The same count as the page it opens: upcoming bookings whose deposit is not paid in full.
+  const deposits = want("depositsDue") ? await countDepositsToCollect(tenantId, now) : { count: 0, totalDue: 0 };
 
   const [waitingList, longestWait] = await Promise.all([
     want("waitingList") ? db.appointment.count({ where: waitingWhere }) : 0,
@@ -212,6 +216,18 @@ export async function getAttentionSummary(
           label: plural(noShows, "no-show today", "no-shows today"),
           detail: "patients to call back and rebook",
           href: `/dashboard/appointments?date=${dateKeyInTz(now, timezone)}`,
+          tone: "warning",
+        });
+        break;
+      }
+      case "depositsDue": {
+        if (!deposits.count) break;
+        items.push({
+          key,
+          count: deposits.count,
+          label: plural(deposits.count, "deposit to collect", "deposits to collect"),
+          detail: `${deposits.totalDue.toLocaleString("en-US")} EGP not paid yet on upcoming appointments`,
+          href: DEPOSITS_HREF,
           tone: "warning",
         });
         break;

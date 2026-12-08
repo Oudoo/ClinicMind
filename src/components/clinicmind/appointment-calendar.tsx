@@ -27,7 +27,7 @@ import { AppointmentNotesDialog } from "./appointment-notes-dialog";
 import { RescheduleAppointmentDialog } from "./appointment-reschedule-dialog";
 import { AppointmentWaitingList } from "./appointment-waiting-list";
 import { RecordPaymentDialog } from "./payment-record-dialog";
-import { describeApiError, describeConfirmation, NEXT_STATUS, staffLabel, type StaffOption } from "./appointment-shared";
+import { DepositDueBadge, describeApiError, describeConfirmation, NEXT_STATUS, staffLabel, type StaffOption } from "./appointment-shared";
 
 export type CalendarView = "day" | "week" | "list" | "waiting";
 
@@ -435,6 +435,11 @@ function Calendar({
                         </TD>
                         <TD>
                           <AppointmentStatusBadge status={a.status} awaitingSince={a.confirmationRequestedAt} />
+                          {a.depositDue ? (
+                            <span className="mt-1 block">
+                              <DepositDueBadge due={a.depositDue} />
+                            </span>
+                          ) : null}
                         </TD>
                         <TD className="whitespace-nowrap tabular-nums">
                           {formatDateInTz(start, timezone, { day: "2-digit", month: "short", year: "numeric" })}
@@ -562,13 +567,14 @@ function Calendar({
           key={payTarget.id}
           timezone={timezone}
           patient={{ id: payTarget.patientId, fullName: payTarget.patient.fullName }}
-          defaults={{ appointmentId: payTarget.id }}
+          // A booking whose deposit is still due opens the form as that deposit.
+          defaults={payTarget.depositDue ? { appointmentId: payTarget.id, kind: "DEPOSIT", amount: payTarget.depositDue } : { appointmentId: payTarget.id }}
           onOpenChange={(open) => {
             if (!open) setPayTarget(null);
           }}
           onDone={() => {
             setPayTarget(null);
-            toast({ title: `Payment recorded · ${payTarget.patient.fullName}`, tone: "success" });
+            toast({ title: `${payTarget.depositDue ? "Deposit" : "Payment"} recorded · ${payTarget.patient.fullName}`, tone: "success" });
             router.refresh();
           }}
         />
@@ -666,6 +672,7 @@ function BookingPanel({
     ...(a.cancelReason ? ([["Reason given", a.cancelReason]] as [string, React.ReactNode][]) : []),
     ...(a.notes ? ([["Note", a.notes]] as [string, React.ReactNode][]) : []),
     ...(a.patientBalance ? ([["Account", balanceWords(a.patientBalance)]] as [string, React.ReactNode][]) : []),
+    ...(a.depositDue ? ([["Deposit", <DepositDueBadge key="d" due={a.depositDue} />]] as [string, React.ReactNode][]) : []),
   ];
   return (
     <div className="space-y-4">
@@ -694,7 +701,7 @@ function BookingPanel({
         ))}
         {onPay ? (
           <Button type="button" variant="success-outline" onClick={() => onPay(a)}>
-            Take a payment
+            {a.depositDue ? "Take the deposit" : "Take a payment"}
           </Button>
         ) : null}
         {canWrite && isReschedulable(a.status) ? (

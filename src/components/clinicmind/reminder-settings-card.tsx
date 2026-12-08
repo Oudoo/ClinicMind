@@ -8,6 +8,7 @@ import { Checkbox, Input } from "@/components/ui/input";
 import { Card, SectionTitle } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch, fieldErrors } from "@/lib/http";
+import { MAX_DEPOSIT_REMINDER_DAYS, MIN_DEPOSIT_REMINDER_DAYS } from "@/modules/messaging/reminder-limits";
 import type { ReminderSettings } from "@/modules/messaging/reminder-settings";
 
 /**
@@ -69,6 +70,15 @@ export function ReminderSettingsCard({ initial, canEdit, timezone }: { initial: 
               <span className="block text-xs text-muted-foreground">14 days before a recall is due, on the day and 7 days after, until it is booked. Off: reception contacts everyone due within two weeks.</span>
             </span>
           </label>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={values.depositRequests} onChange={(e) => set("depositRequests", e.target.checked)} disabled={!canEdit} className="mt-0.5" data-testid="deposit-requests-toggle" />
+            <span>
+              Ask patients for unpaid deposits
+              <span className="block text-xs text-muted-foreground">
+                When an appointment is booked for a service with a deposit, and once more before the visit while it is still not paid. Off: the desk still sees them under Deposits to collect.
+              </span>
+            </span>
+          </label>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Quiet from" htmlFor={`${id}-qs`} hint={hint("quietStart", "No automatic message")}>
@@ -79,6 +89,21 @@ export function ReminderSettingsCard({ initial, canEdit, timezone }: { initial: 
           </Field>
           <Field label="Confirmation calls from" htmlFor={`${id}-cc`} hint={hint("confirmCallsFrom", "The day before each open day, its unconfirmed visits are listed for a call")}>
             <Input id={`${id}-cc`} type="time" step={900} value={values.confirmCallsFrom} onChange={(e) => set("confirmCallsFrom", e.target.value)} disabled={!canEdit} />
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label="Remind this many days before" htmlFor={`${id}-dd`} hint={hint("depositReminderDays", "An unpaid deposit: the patient is asked again and the desk is told")}>
+            <Input
+              id={`${id}-dd`}
+              type="number"
+              inputMode="numeric"
+              min={MIN_DEPOSIT_REMINDER_DAYS}
+              max={MAX_DEPOSIT_REMINDER_DAYS}
+              step={1}
+              value={Number.isFinite(values.depositReminderDays) ? values.depositReminderDays : ""}
+              onChange={(e) => set("depositReminderDays", e.target.value === "" ? Number.NaN : Number(e.target.value))}
+              disabled={!canEdit}
+            />
           </Field>
         </div>
         {canEdit ? (

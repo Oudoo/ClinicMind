@@ -11,6 +11,7 @@ import { systemDb as db, withTenant } from "@/lib/db";
 import { authenticateWithPassword } from "@/lib/auth/login";
 import { POST as importRoute } from "@/app/api/import/dentolize/route";
 import { GET as listPatientsRoute } from "@/app/api/patients/route";
+import { listDepositsToCollect, sendDepositRequests } from "@/modules/appointments/deposits";
 import { sendAppointmentReminders } from "@/modules/appointments/reminders";
 import { importDentolize, insertAppointment } from "@/modules/import/dentolize-import";
 import type { ImportSummary } from "@/modules/import/types";
@@ -394,7 +395,7 @@ describe.skipIf(!dbTestsEnabled)("importing from Dentolize", () => {
     ]);
 
     const ahead = await db.appointment.findFirstOrThrow({ where: { tenantId: a.id, startsAt: new Date("2026-06-02T15:00:00Z") } });
-    expect(ahead).toMatchObject({ status: "SCHEDULED", reminderSentAt: now, finalReminderSentAt: now, lateFlaggedAt: null, confirmationRequestedAt: null });
+    expect(ahead).toMatchObject({ status: "SCHEDULED", reminderSentAt: now, finalReminderSentAt: now, depositRequestedAt: now, depositReminderSentAt: now, lateFlaggedAt: null, confirmationRequestedAt: null });
     const recent = await db.appointment.findFirstOrThrow({ where: { tenantId: a.id, startsAt: new Date("2026-05-30T15:00:00Z") } });
     expect(recent).toMatchObject({ status: "CANCELLED", statusChangedAt: null });
     const old = await db.appointment.findFirstOrThrow({ where: { tenantId: a.id, startsAt: new Date("2026-03-30T16:00:00Z") } });
@@ -403,6 +404,13 @@ describe.skipIf(!dbTestsEnabled)("importing from Dentolize", () => {
     // The reminder job, run for this clinic at that moment, has nothing to send for the imported booking…
     expect(await sendAppointmentReminders(now, { tenantId: a.id })).toMatchObject({ sent: 0, failed: 0 });
     expect(await db.message.count({ where: { tenantId: a.id } })).toBe(0);
+    // …nor does the deposit job ask for the deposit of its service: the desk sees it under Deposits to collect and is told, the patient is not written to.
+    const implant = await db.treatment.create({ data: { tenantId: a.id, key: "implant-with-deposit", name: "Implant", depositAmount: 1_000 } });
+    await db.appointment.update({ where: { id: ahead.id }, data: { treatmentId: implant.id } });
+    expect((await listDepositsToCollect(a.id, now)).rows.map((r) => [r.appointmentId, r.due])).toEqual([[ahead.id, 1_000]]);
+    expect(await sendDepositRequests(now, { tenantId: a.id })).toEqual({ tenants: 1, requested: 0, reminded: 0, failed: 0, flagged: 1 });
+    expect(await db.message.count({ where: { tenantId: a.id } })).toBe(0);
+    await db.appointment.update({ where: { id: ahead.id }, data: { treatmentId: null } });
     // …while a booking made here for the same time is one it does pick up (the patient has a phone and no WhatsApp).
     const hana = await patientOf(a.id, "901");
     await db.appointment.create({ data: { tenantId: a.id, patientId: hana.id, status: "SCHEDULED", startsAt: ahead.startsAt, endsAt: ahead.endsAt, createdAt: new Date("2026-05-20T10:00:00Z") } });

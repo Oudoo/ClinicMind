@@ -35,6 +35,7 @@ import { splitInvoice } from "@/modules/insurance/claims";
 import { acceptanceReport, collectionReport, instalmentsDueReport, owedByAgeReport, profitAndLossReport, sourcesReport } from "@/modules/finance/monthly-reports";
 import { END_AFTER_SILENT_DAYS, END_AFTER_WINDOW_DAYS } from "@/modules/recalls/constants";
 import { addDays, dateKeyInTz } from "@/lib/time";
+import { listDepositsToCollect } from "@/modules/appointments/deposits";
 import { adjustmentsReport, balancesReport, branchReport, dayCloseReport, incomeReport, productionReport, providersReport, reportScope } from "@/modules/finance/reports";
 import { checkPrescribing } from "@/modules/consultations/safety/engine";
 import { answerablePassages } from "@/modules/evidence/answer";
@@ -860,5 +861,29 @@ describe("the seeded demo database (when DATABASE_URL points at one)", () => {
     expect(waiting.every((w) => w.startsAt.getTime() < Date.now() + 14 * 86_400_000)).toBe(true);
     expect(waiting.filter((w) => w.waitingSince.getTime() < Date.now() - 7 * 86_400_000).length).toBe(2);
     expect(waiting.some((w) => w.notes)).toBe(true);
+  });
+
+  it("has deposits to collect: four to eight upcoming bookings, some part paid and some with nothing paid, the patients already asked", async (ctx) => {
+    if (!demo) return ctx.skip();
+    const list = await listDepositsToCollect(demo.id);
+    expect(list.count).toBeGreaterThanOrEqual(4);
+    expect(list.count).toBeLessThanOrEqual(8);
+    expect(list.rows.every((r) => r.due > 0 && r.due === r.asked - r.paid)).toBe(true);
+    expect(list.totalDue).toBe(list.rows.reduce((sum, r) => sum + r.due, 0));
+    expect(list.rows.some((r) => r.paid > 0)).toBe(true);
+    expect(list.rows.filter((r) => r.paid === 0).length).toBeGreaterThanOrEqual(2);
+    // Soonest first, a booking each.
+    expect(list.rows.map((r) => r.startsAt.getTime())).toEqual(list.rows.map((r) => r.startsAt.getTime()).sort((x, y) => x - y));
+    expect(new Set(list.rows.map((r) => r.appointmentId)).size).toBe(list.count);
+    // A request went where one would have: stamped on the booking, written on the conversation (no channel is connected).
+    const asked = await db.appointment.findMany({ where: { id: { in: list.rows.map((r) => r.appointmentId) }, depositRequestedAt: { not: null } }, select: { id: true, depositRequestedAt: true } });
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    for (const a of asked) {
+      const row = list.rows.find((r) => r.appointmentId === a.id)!;
+      expect(row.lastMessage, row.patient.fullName).toMatchObject({ delivery: "LOGGED", byStaff: false });
+      expect(a.depositRequestedAt!.getTime()).toBeLessThan(Date.now());
+    }
+    // A booking without the stamp was sent nothing.
+    expect(list.rows.filter((r) => !asked.some((a) => a.id === r.appointmentId)).every((r) => r.lastMessage === null)).toBe(true);
   });
 });

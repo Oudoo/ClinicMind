@@ -19,6 +19,7 @@ import {
 } from "@/lib/time";
 import { TenantScopeError, requireTenantClinic, requireTenantPatient, requireTenantUser } from "@/lib/tenant-scope";
 import { zDateTime, zOptionalText, zText } from "@/lib/validation";
+import { requireTenantTreatment } from "@/modules/treatments/service";
 import { requestConfirmation, type ConfirmationRequest } from "./confirmation";
 import { toAppointmentDTO, type FreeSlotsDTO, type NextAppointmentDTO, type SlotCellDTO } from "./dto";
 import { resolveRoom, roomKey } from "./rooms";
@@ -391,6 +392,8 @@ export const AppointmentInput = z
     startsAt: zDateTime,
     endsAt: zDateTime,
     kind: zAppointmentKind.default("CONSULTATION"),
+    /** The service the visit is for, when the desk names one: a service with a deposit asks the patient for it (./deposits.ts). */
+    treatmentId: zOptionalText(64),
     reason: zOptionalText(MAX_REASON_LENGTH),
     notes: zOptionalText(2000),
     source: zSource.default("IN_PERSON"),
@@ -879,6 +882,7 @@ export async function createAppointment(tenantId: string, rawInput: unknown, act
   await requireTenantPatient(tenantId, input.patientId);
   if (input.doctorId) await requireBookableDoctor(tenantId, input.doctorId, input.kind);
   if (input.clinicId) await requireTenantClinic(tenantId, input.clinicId);
+  if (input.treatmentId) await requireTenantTreatment(tenantId, input.treatmentId);
   // Not in the past, not outside the opening hours (the owner may override, audited).
   const overrides = checkBookingTime(input, input, actor, await bookingClock(tenantId));
   if (input.room) input.room = (await resolveRoom(tenantId, input.room)).room;
@@ -959,6 +963,7 @@ async function bookRow(tx: Client, tenantId: string, input: AppointmentInput, st
       startsAt: input.startsAt,
       endsAt: input.endsAt,
       kind: input.kind,
+      treatmentId: input.treatmentId ?? null,
       reason: input.reason ?? null,
       notes: input.notes ?? null,
       source: input.source,
@@ -1094,8 +1099,8 @@ async function applyReschedule(
       confirmedAt: status !== before.status && status === "SCHEDULED" ? null : undefined,
       // Nor does a request to confirm the old time.
       confirmationRequestedAt: timeChanged ? null : undefined,
-      // The new time gets its own reminders and day-before call; a request for another time is answered.
-      ...(timeChanged ? { reminderSentAt: null, finalReminderSentAt: null, confirmCallFlaggedAt: null, rescheduleRequestedAt: null } : {}),
+      // The new time gets its own reminders, day-before call and ask for an unpaid deposit; a request for another time is answered.
+      ...(timeChanged ? { reminderSentAt: null, finalReminderSentAt: null, confirmCallFlaggedAt: null, rescheduleRequestedAt: null, depositReminderSentAt: null } : {}),
     },
     include: appointmentInclude,
   });

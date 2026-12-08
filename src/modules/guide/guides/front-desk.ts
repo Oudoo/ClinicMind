@@ -16,6 +16,7 @@ export const FRONT_DESK: GuideArticle[] = [
       { text: "In Patient, search by name or phone and pick the patient." },
       { text: "Choose the Doctor and the Kind (Consultation, Follow-up, Procedure or Check-up)." },
       { text: "Set the Date, Start and Duration. Or open Free slots for this doctor and click a free time." },
+      { text: "If the visit is for a service that needs a deposit, choose it in Service: the appointment then shows Deposit due until the deposit is recorded." },
       { text: "Add a Reason or Notes if you want, then click Book appointment." },
     ],
     notes: [

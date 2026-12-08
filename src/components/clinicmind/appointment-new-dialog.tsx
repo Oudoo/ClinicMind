@@ -9,6 +9,7 @@ import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { DictationField } from "@/components/clinicmind/dictate-field";
 import { apiFetch, fieldErrors } from "@/lib/http";
 import { dateKeyInTz, formatTimeInTz, fromDateKey, fromLocalInput } from "@/lib/time";
+import { formatNumber } from "@/lib/utils";
 import type { AppointmentDTO, FreeSlotsDTO, SlotSuggestionDTO } from "@/modules/appointments/dto";
 import { nextOpenStart } from "@/modules/appointments/rules";
 import {
@@ -38,6 +39,13 @@ import {
 
 const DEFAULT_DURATION = 30;
 
+/** A service of the clinic's list, as the booking form needs it. */
+interface ServiceOption {
+  id: string;
+  name: string;
+  depositAmount: number | null;
+}
+
 /**
  * Where the form starts: the first slot inside the opening hours from now on
  * (or from the start of `defaultDate` when that day is still ahead), so a
@@ -62,6 +70,8 @@ function initialSlot(defaultDate: string, hours: WorkingHours, timezone: string)
  * outside the opening hours is refused with the reason; the owner may
  * back-enter or book outside the hours on purpose. Ticking the waiting list
  * box books nothing: the day and time are kept as what the patient would like.
+ * Choosing the service is optional; one that asks for a deposit says so, and
+ * the booking then shows as "Deposit due" until the deposit is recorded.
  */
 export function NewAppointmentDialog({
   timezone,
@@ -102,6 +112,8 @@ export function NewAppointmentDialog({
   const [duration, setDuration] = useState<number>(DEFAULT_DURATION);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
+  const [services, setServices] = useState<ServiceOption[]>([]);
+  const [serviceId, setServiceId] = useState("");
   // On the waiting list on purpose: no time is held, the one chosen is the one they would like.
   const [waitlist, setWaitlist] = useState(false);
   const [issues, setIssues] = useState<Record<string, string>>({});
@@ -123,6 +135,16 @@ export function NewAppointmentDialog({
     if (box) box.scrollTop = 0;
     else noticeRef.current?.scrollIntoView({ block: "start" });
   }, [conflict, error, timeRule]);
+
+  // The services are a help, not a need: if they cannot be read the booking is made without one.
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch<{ treatments: ServiceOption[] }>("/api/treatments", { signal: controller.signal })
+      .then((res) => setServices(res.treatments))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  const deposit = services.find((t) => t.id === serviceId)?.depositAmount ?? 0;
 
   // A doctor who cannot take this kind of booking (a nurse once it is no longer a procedure) is dropped.
   const selectable = doctors === null || !doctorId || doctors.some((d) => d.id === doctorId);
@@ -208,6 +230,7 @@ export function NewAppointmentDialog({
           endsAt: endsAt.toISOString(),
           reason: reason.trim() || undefined,
           notes: notes.trim() || undefined,
+          ...(serviceId ? { treatmentId: serviceId } : {}),
           allowWaitlist: Boolean(opts.allowWaitlist),
           allowPatientOverlap: Boolean(opts.allowPatientOverlap),
           ...(waitlist ? { waitlist: true } : {}),
@@ -375,6 +398,31 @@ export function NewAppointmentDialog({
               </Select>
             </Field>
           </div>
+
+          {services.length ? (
+            <Field
+              label="Service"
+              htmlFor={`${id}-service`}
+              hint={
+                issue("treatmentId") ??
+                (deposit > 0
+                  ? waitlist
+                    ? `Needs a deposit of ${formatNumber(deposit)} EGP once a time is booked.`
+                    : `Needs a deposit of ${formatNumber(deposit)} EGP. Until it is recorded, the appointment shows under Deposits to collect.`
+                  : "Optional · choose it when the visit is for a service that needs a deposit")
+              }
+            >
+              <Select id={`${id}-service`} value={serviceId} onChange={(e) => setServiceId(e.target.value)} data-testid="service-select">
+                <option value="">No service chosen</option>
+                {services.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {t.depositAmount ? ` · deposit ${formatNumber(t.depositAmount)} EGP` : ""}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
 
           <div className="rounded-lg border border-border p-3">
             <label className="flex items-start gap-2.5 text-sm">
