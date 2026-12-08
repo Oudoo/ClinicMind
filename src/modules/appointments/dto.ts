@@ -52,6 +52,14 @@ export interface AppointmentDTO {
   dictatedNotes?: AppointmentNoteDTO[];
 }
 
+/** A row of the calendar's waiting list: the booking, how to reach the patient and since when they wait. */
+export interface WaitingEntryDTO extends AppointmentDTO {
+  /** The number to call: the patient's phone, else their WhatsApp number. */
+  phone: string | null;
+  /** When they were put on the list (ISO). */
+  waitingSince: string;
+}
+
 /** What happened to the request that the patient confirm a moved time (PATCH /api/appointments/[id]). */
 export interface ConfirmationRequestDTO {
   requested: boolean;

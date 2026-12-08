@@ -46,6 +46,7 @@ import { DEFAULT_REMINDER_SETTINGS, isQuiet } from "@/modules/messaging/reminder
 import { statementFor } from "@/modules/finance/doctor-pay";
 import { monthOfKey, settle, shiftMonth } from "@/modules/finance/doctor-pay-calc";
 import { recurringMonths } from "@/modules/finance/expenses";
+import { listWaitingList } from "@/modules/appointments/service";
 
 const FEMALE_ONLY = /\b(PCOS|polycystic|hirsutism|melasma)\b/i;
 
@@ -848,5 +849,16 @@ describe("the seeded demo database (when DATABASE_URL points at one)", () => {
     const drafts = await db.invoice.findMany({ where: { tenantId, status: "DRAFT" }, select: { id: true } });
     const splits = await Promise.all(drafts.map((d) => splitInvoice(db, tenantId, d.id)));
     expect(splits.some((s) => s.insured && s.claimed > 0)).toBe(true);
+  });
+
+  it("has a waiting list to work through: five to eight people over the coming two weeks, each once, two waiting more than a week", async (ctx) => {
+    if (!demo) return ctx.skip();
+    const waiting = await listWaitingList(demo.id);
+    expect(waiting.length).toBeGreaterThanOrEqual(5);
+    expect(waiting.length).toBeLessThanOrEqual(8);
+    expect(new Set(waiting.map((w) => w.patientId)).size).toBe(waiting.length);
+    expect(waiting.every((w) => w.startsAt.getTime() < Date.now() + 14 * 86_400_000)).toBe(true);
+    expect(waiting.filter((w) => w.waitingSince.getTime() < Date.now() - 7 * 86_400_000).length).toBe(2);
+    expect(waiting.some((w) => w.notes)).toBe(true);
   });
 });

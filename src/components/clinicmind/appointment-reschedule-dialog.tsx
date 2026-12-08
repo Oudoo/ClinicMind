@@ -41,16 +41,23 @@ function dayInWords(key: string): string {
  * the opening hours is refused with the reason (the owner may override). A new
  * time asks the patient to confirm it on WhatsApp unless the desk unticks it
  * (they already agreed on the phone or at the desk).
+ *
+ * `booking`: the same form opened from the waiting list, worded as giving the
+ * patient a time. The time they asked for, left as it is, is booked through
+ * the status change (a move to the same time would change nothing).
  */
 export function RescheduleAppointmentDialog({
   appointment,
   timezone,
   hours = DEFAULT_WORKING_HOURS,
   canOverride = false,
+  booking = false,
   onOpenChange,
   onDone,
 }: {
   appointment: AppointmentDTO;
+  /** Opened from the waiting list to give the patient a time. */
+  booking?: boolean;
   timezone: string;
   /** The clinic's opening hours, for the closed-day hint. */
   hours?: WorkingHours;
@@ -151,6 +158,11 @@ export function RescheduleAppointmentDialog({
     setConflict(null);
     setTimeRule(null);
     try {
+      if (booking && keepsTime && doctorId === (appointment.doctorId ?? "") && appointment.status === "WAITLISTED") {
+        const promoted = await apiFetch<{ appointment: AppointmentDTO }>(`/api/appointments/${appointment.id}/transition`, { method: "POST", body: { status: "SCHEDULED" } });
+        onDone(promoted.appointment, false, null);
+        return;
+      }
       const res = await apiFetch<{ appointment: AppointmentDTO; confirmation?: ConfirmationRequestDTO | null }>(`/api/appointments/${appointment.id}`, {
         method: "PATCH",
         body: {
@@ -214,8 +226,8 @@ export function RescheduleAppointmentDialog({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
-        title="Reschedule appointment"
-        description={`${appointment.patient.fullName} · times on the clinic clock (${timezone})`}
+        title={booking ? "Book from the waiting list" : "Reschedule appointment"}
+        description={`${appointment.patient.fullName} · ${booking ? "pick a free time · " : ""}times on the clinic clock (${timezone})`}
         className="max-w-xl"
       >
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
@@ -229,8 +241,9 @@ export function RescheduleAppointmentDialog({
                 dayKey={dayKey}
                 suggestions={suggestions}
                 onPickSuggestion={pickSuggestion}
-                onWaitlist={conflict.kind === "slot" ? () => void submit({ allowWaitlist: true }) : undefined}
-                onOverride={conflict.kind === "patient" ? () => void submit({ allowPatientOverlap: true }) : undefined}
+                onWaitlist={conflict.kind === "slot" && !booking ? () => void submit({ allowWaitlist: true }) : undefined}
+                // Taking the asked-for time as it is goes through the status change, which never books over the patient's own visit.
+                onOverride={conflict.kind === "patient" && !(booking && !timeChanged) ? () => void submit({ allowPatientOverlap: true }) : undefined}
                 busy={busy}
               />
             ) : null}
@@ -297,8 +310,8 @@ export function RescheduleAppointmentDialog({
                 Close
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Reschedule"}
+            <Button type="submit" variant={booking ? "success" : "primary"} disabled={busy}>
+              {busy ? "Saving…" : booking ? "Book this time" : "Reschedule"}
             </Button>
           </DialogFooter>
         </form>

@@ -1,4 +1,5 @@
 import type { Gender, PrismaClient, UserRole } from "@prisma/client";
+import { seedWaitingList } from "./waiting-list";
 import { seedTreatments } from "./treatments";
 import { seedPrices } from "./prices";
 import { seedCrm } from "./crm";
@@ -26,7 +27,7 @@ import { seedClaims, seedInsuranceCover } from "./insurance";
 
 /**
  * The second half of the demo seed: everything the PM round-2 modules need
- * (the price list, CRM leads and conversations, procedures and payments, concierge
+ * (the waiting list, the price list, CRM leads and conversations, procedures and payments, concierge
  * enrolments, intake links, dictated appointment notes, campaign costs,
  * review snapshots, alert rules, prescribing-safety overrides, the evidence
  * library and recorded pregnancies, treatment plans and quotes and the instalment plans paying for them,
@@ -76,6 +77,8 @@ export interface SeedContext {
 
 export async function seedRound2(ctx: SeedContext): Promise<void> {
   const steps: [string, (c: SeedContext) => Promise<void>][] = [
+    // First: it settles who is on the waiting list before any other step reads the diary.
+    ["waiting list", seedWaitingList],
     ["treatments", seedTreatments],
     ["price list", seedPrices],
     // Before the money: covered patients pay their share, the invoices claim the rest.

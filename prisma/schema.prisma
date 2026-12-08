@@ -566,6 +566,10 @@ model Appointment {
   rescheduleRequestedAt   DateTime?
   /// Set once when reception was told the patient has not checked in (appointments-late-flag job).
   lateFlaggedAt           DateTime?
+  /// The patient was asked for the service's deposit when the booking was made (appointments/deposits.ts).
+  depositRequestedAt      DateTime?
+  /// The second ask, a few days before the visit, went while the deposit was still unpaid.
+  depositReminderSentAt   DateTime?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -1026,6 +1030,8 @@ enum NotificationKind {
   LAB_ORDER_LATE
   LAB_RESULT_IN
   SYSTEM
+  WAITLIST_SLOT_OPEN
+  DEPOSIT_DUE
 }
 
 enum NotificationLevel {

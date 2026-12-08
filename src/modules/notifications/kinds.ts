@@ -30,6 +30,8 @@ export const NOTIFICATION_KINDS = [
   "INSTALMENT_OVERDUE",
   "LAB_ORDER_LATE",
   "LAB_RESULT_IN",
+  "WAITLIST_SLOT_OPEN",
+  "DEPOSIT_DUE",
   "SYSTEM",
 ] as const satisfies readonly NotificationKind[];
 
@@ -57,6 +59,8 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   INSTALMENT_OVERDUE: "Instalment overdue",
   LAB_ORDER_LATE: "Lab result late",
   LAB_RESULT_IN: "Lab result in",
+  WAITLIST_SLOT_OPEN: "A time opened for the waiting list",
+  DEPOSIT_DUE: "Deposit not paid yet",
   SYSTEM: "System",
 };
 
@@ -83,6 +87,8 @@ export const KIND_HINTS: Record<NotificationKind, string> = {
   INSTALMENT_OVERDUE: "An instalment of a payment plan was not paid by its day.",
   LAB_ORDER_LATE: "A lab's result did not come back by its day: chase the lab.",
   LAB_RESULT_IN: "The result of a lab order you asked for came back.",
+  WAITLIST_SLOT_OPEN: "An appointment was cancelled, missed or moved on a day someone is waiting for.",
+  DEPOSIT_DUE: "An appointment is close and the deposit for its service is still not paid.",
   SYSTEM: "Account, digest and test notifications.",
 };
 

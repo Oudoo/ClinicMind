@@ -396,6 +396,8 @@ export const AppointmentInput = z
     source: zSource.default("IN_PERSON"),
     /** When the slot is taken, book onto the waitlist instead of failing with 409. */
     allowWaitlist: z.boolean().default(false),
+    /** Put the patient on the waiting list on purpose, free slot or not: the times are the ones they would like. */
+    waitlist: z.boolean().default(false),
     /** Let the patient hold two overlapping live appointments (e.g. two procedures in one visit). */
     allowPatientOverlap: z.boolean().default(false),
     /** Owner only (users:manage): back-enter a booking that started more than 15 minutes ago. Audited. */
@@ -609,6 +611,32 @@ export async function listAppointments(tenantId: string, filter: AppointmentList
   return attachDoctors(tenantId, rows.map(shape));
 }
 
+const waitingWhere = (tenantId: string, today: Date) => ({ tenantId, ...notDeleted, status: "WAITLISTED" as const, startsAt: { gte: today } });
+
+/**
+ * The waiting list: everyone waiting for a time from today on, whoever asked
+ * first at the top. A wanted time that has passed is no longer a place to
+ * offer, so yesterday's entries drop off on their own.
+ */
+export async function listWaitingList(tenantId: string, opts: { now?: Date; doctorId?: string } = {}) {
+  const today = startOfDayInTz(opts.now ?? new Date(), await getTenantTimezone(tenantId));
+  const rows = await db.appointment.findMany({
+    where: { ...waitingWhere(tenantId, today), ...(opts.doctorId ? { doctorId: opts.doctorId } : {}) },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 500,
+    include: { ...appointmentInclude, patient: { select: { id: true, fullName: true, phone: true, whatsapp: true } } },
+  });
+  // A booking moved onto the list has waited since the move, not since it was first made.
+  const entries = rows.map((r) => ({ ...shape(r), waitingSince: r.statusChangedAt ?? r.createdAt }));
+  entries.sort((a, b) => a.waitingSince.getTime() - b.waitingSince.getTime());
+  return attachDoctors(tenantId, entries);
+}
+
+/** How many are on the waiting list (the dashboard's attention card). */
+export async function countWaitingList(tenantId: string, now: Date = new Date()): Promise<number> {
+  return db.appointment.count({ where: waitingWhere(tenantId, startOfDayInTz(now, await getTenantTimezone(tenantId))) });
+}
+
 /** One appointment with its live dictated notes (authors attached). */
 export async function getAppointment(tenantId: string, id: string) {
   const row = await db.appointment.findFirst({
@@ -772,6 +800,8 @@ async function conflictFromError(tenantId: string, err: unknown, slot: SlotRef):
 /** Reception and the owner hear about bookings; the actor is never told what they just did. */
 const BOOKING_WATCHERS: readonly UserRole[] = ["RECEPTIONIST", "CLINIC_OWNER"];
 
+export const WAITING_LIST_HREF = "/dashboard/appointments?view=waiting";
+
 function dayHref(startsAt: Date, tz: string): string {
   return `/dashboard/appointments?view=day&date=${dateKeyInTz(startsAt, tz)}`;
 }
@@ -785,6 +815,42 @@ function notifyLater(tenantId: string, build: (tz: string) => NotifyInput): void
   void getTenantTimezone(tenantId)
     .then((tz) => notify(tenantId, build(tz)))
     .catch((err) => console.error("[appointments] notification failed", err));
+}
+
+const holdsSlot = (status: AppointmentStatus) => !(NON_BLOCKING_STATUSES as readonly AppointmentStatus[]).includes(status);
+
+/**
+ * A booking that held a time gave it up (cancelled, missed or moved): when
+ * people are on the waiting list for that day, with the same doctor or with
+ * none asked for, the desk is told once so it can offer them the time. The
+ * person who freed the time is told too: they know what they did, not who is
+ * waiting. A time that has already ended opens nothing.
+ */
+function notifySlotOpened(tenantId: string, freed: { id: string; startsAt: Date; endsAt: Date; doctor: DoctorSummary | null; doctorId: string | null }): void {
+  if (freed.endsAt.getTime() <= Date.now()) return;
+  void (async () => {
+    const tz = await getTenantTimezone(tenantId);
+    const waiting = await db.appointment.count({
+      where: {
+        tenantId,
+        ...notDeleted,
+        status: "WAITLISTED",
+        id: { not: freed.id },
+        startsAt: { gte: startOfDayInTz(freed.startsAt, tz), lte: endOfDayInTz(freed.startsAt, tz) },
+        OR: freed.doctorId ? [{ doctorId: freed.doctorId }, { doctorId: null }] : [{ doctorId: null }],
+      },
+    });
+    if (!waiting) return;
+    await notify(tenantId, {
+      kind: "WAITLIST_SLOT_OPEN",
+      title: `A time has opened on ${formatDateInTz(freed.startsAt, tz, { weekday: "short", day: "2-digit", month: "short" })}: ${waiting} waiting`,
+      body: `${formatTimeInTz(freed.startsAt, tz)}–${formatTimeInTz(freed.endsAt, tz)} · ${freed.doctor?.fullName ?? "no doctor"}. Offer it to someone on the waiting list.`,
+      href: WAITING_LIST_HREF,
+      entity: "Appointment",
+      entityId: freed.id,
+      roles: BOOKING_WATCHERS,
+    });
+  })().catch((err) => console.error("[appointments] waiting list notification failed", err));
 }
 
 /**
@@ -823,14 +889,14 @@ export async function createAppointment(tenantId: string, rawInput: unknown, act
     outcome = await db.$transaction(async (tx) => {
       await lockSlots(tx, tenantId, { doctorId: input.doctorId, room: input.room, patientId: input.patientId });
       const conflicts = await findConflicts(tenantId, slot, tx);
-      if (conflicts.length && !input.allowWaitlist) throw new AppointmentConflictError(conflicts);
+      if (conflicts.length && !input.allowWaitlist && !input.waitlist) throw new AppointmentConflictError(conflicts);
+      const status: AppointmentStatus = conflicts.length || input.waitlist ? "WAITLISTED" : "SCHEDULED";
       // A waitlisted booking holds no slot, so only a live one can overlap the patient.
-      if (!conflicts.length && !input.allowPatientOverlap) {
+      if (status === "SCHEDULED" && !input.allowPatientOverlap) {
         const own = await findPatientOverlap(tenantId, { patientId: input.patientId, startsAt: input.startsAt, endsAt: input.endsAt }, tx);
         if (own.length) throw new PatientConflictError(own);
       }
 
-      const status: AppointmentStatus = conflicts.length ? "WAITLISTED" : "SCHEDULED";
       const appointment = await bookRow(tx, tenantId, input, status, actor);
 
       await tx.timelineEvent.create({
@@ -839,7 +905,8 @@ export async function createAppointment(tenantId: string, rawInput: unknown, act
           patientId: input.patientId,
           kind: "APPOINTMENT",
           title: input.reason ? `Appointment — ${input.reason}` : "Appointment booked",
-          body: status === "WAITLISTED" ? "Waitlisted: the requested slot is already taken." : null,
+          body:
+            status !== "WAITLISTED" ? null : conflicts.length ? "Waitlisted: the requested slot is already taken." : "On the waiting list: no firm time yet.",
           refId: appointment.id,
           occurredAt: input.startsAt,
         },
@@ -938,6 +1005,10 @@ export async function rescheduleAppointment(
   // The patient profile document lists upcoming appointments; refresh it.
   ingestInBackground({ kind: "patient", tenantId, id: before.patientId });
   if (slotChanged) await syncRecalls(tenantId, before.patientId);
+  // The time (or the doctor) it held before is free again.
+  if ((timeChanged || after.doctorId !== before.doctorId) && holdsSlot(before.status)) {
+    notifySlotOpened(tenantId, await attachDoctor(tenantId, before));
+  }
 
   // A live booking at a new time ahead asks the patient to confirm it (unless the desk says they already did).
   let confirmation: ConfirmationRequest | null = null;
@@ -1161,6 +1232,7 @@ export async function transitionAppointment(
       roles: BOOKING_WATCHERS,
       excludeUserId: actor.id ?? null,
     }));
+    if (holdsSlot(before.status)) notifySlotOpened(tenantId, { ...after, startsAt: before.startsAt, endsAt: before.endsAt });
   }
 
   return after;

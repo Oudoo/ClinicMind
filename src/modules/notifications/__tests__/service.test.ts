@@ -63,10 +63,10 @@ describe("notifications · pure helpers", () => {
   });
 
   it("attention scopes follow the role", () => {
-    expect(attentionKeysFor("CLINIC_OWNER")).toEqual(["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "intake", "unread"]);
-    expect(attentionKeysFor("DOCTOR")).toEqual(["escalations", "reviewPending", "unread"]);
-    expect(attentionKeysFor("RECEPTIONIST")).toEqual(["late", "staleShift", "followUps", "noShows", "intake", "unread"]);
-    expect(attentionKeysFor("ASSISTANT")).toEqual(["unread"]);
+    expect(attentionKeysFor("CLINIC_OWNER")).toEqual(["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "waitingList", "intake", "unread"]);
+    expect(attentionKeysFor("DOCTOR")).toEqual(["escalations", "reviewPending", "waitingList", "unread"]);
+    expect(attentionKeysFor("RECEPTIONIST")).toEqual(["late", "staleShift", "followUps", "noShows", "waitingList", "intake", "unread"]);
+    expect(attentionKeysFor("ASSISTANT")).toEqual(["waitingList", "unread"]);
     expect(attentionIsPersonal("DOCTOR")).toBe(true);
     expect(attentionIsPersonal("CLINIC_OWNER")).toBe(false);
   });
