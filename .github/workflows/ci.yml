@@ -155,3 +155,25 @@ jobs:
             test-results
             server.log
           retention-days: 7
+
+  # Walks the live site as the demo accounts named below (scripts/live-check.mjs) when a commit
+  # message on main carries "[live-check]": read only, and it shows the first difference between
+  # the HTML the server sent and the page the browser ended up with when a page fails to hydrate.
+  # The "Live check" workflow does the same on demand once main is the repository's default branch.
+  live:
+    if: contains(github.event.head_commit.message, '[live-check]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Walk the live site
+        env:
+          E2E_BASE_URL: https://cm.growcdx.com
+          E2E_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD || 'Demo-Clinic-2026!' }}
+        run: node scripts/live-check.mjs nurse@demo.clinic ai@demo.clinic doctor@demo.clinic
