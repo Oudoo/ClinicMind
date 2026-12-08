@@ -9,7 +9,7 @@ import { getTenantTimezone } from "@/modules/appointments/service";
  * by GET /api/notifications/attention. Role-aware: an owner sees the clinic,
  * a doctor their own escalations and drafts, the desk the queue it works.
  */
-export type AttentionKey = "escalations" | "followUps" | "reviewPending" | "noShows" | "intake" | "unread";
+export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "intake" | "unread";
 export type AttentionTone = "default" | "warning" | "danger";
 
 export interface AttentionItem {
@@ -35,16 +35,16 @@ export interface AttentionSummary {
 
 export const REVIEW_PENDING_AFTER_HOURS = 24;
 
-const ALL_KEYS: readonly AttentionKey[] = ["escalations", "followUps", "reviewPending", "noShows", "intake", "unread"];
+const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "intake", "unread"];
 
 const SCOPES: Record<UserRole, readonly AttentionKey[]> = {
   SUPER_ADMIN: ALL_KEYS,
   CLINIC_OWNER: ALL_KEYS,
   // Clinicians: what blocks their own patients and their own signatures.
   DOCTOR: ["escalations", "reviewPending", "unread"],
-  NURSE: ["escalations", "followUps", "intake", "unread"],
-  // The desk works the follow-up queue, rebooks no-shows and accepts onboarding forms.
-  RECEPTIONIST: ["followUps", "noShows", "intake", "unread"],
+  NURSE: ["late", "staleShift", "escalations", "followUps", "intake", "unread"],
+  // The desk: who is late, its own drawer, then the follow-up queue, no-shows and onboarding forms.
+  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "intake", "unread"],
   ASSISTANT: ["unread"],
 };
 
@@ -88,6 +88,15 @@ export async function getAttentionSummary(
   };
   const noShowWhere: Prisma.AppointmentWhereInput = { tenantId, ...notDeleted, status: "NO_SHOW", startsAt: { gte: dayStart, lte: dayEnd } };
 
+  // Booked today, the start passed a minute ago or more, not arrived: the same "late" as the schedule.
+  const lateWhere: Prisma.AppointmentWhereInput = { tenantId, ...notDeleted, status: { in: ["SCHEDULED", "CONFIRMED"] }, startsAt: { gte: dayStart, lte: new Date(now.getTime() - 60_000) } };
+
+  const [late, staleShift] = await Promise.all([
+    want("late") ? db.appointment.findMany({ where: lateWhere, orderBy: { startsAt: "asc" }, take: 20, select: { startsAt: true, patient: { select: { fullName: true } } } }) : [],
+    // The person's own drawer left open from an earlier day: no cash is taken until it is closed.
+    want("staleShift") && userId ? db.cashShift.findFirst({ where: { tenantId, userId, status: "OPEN", openedAt: { lt: dayStart } }, select: { openedAt: true } }) : null,
+  ]);
+
   const [escalations, unacknowledged, oldestEscalation, followUps, oldestFollowUp, reviewPending, noShows, intake, unread, critical] =
     await Promise.all([
       want("escalations") ? db.escalation.count({ where: escalationWhere }) : 0,
@@ -109,6 +118,31 @@ export async function getAttentionSummary(
   const items: AttentionItem[] = [];
   for (const key of keys) {
     switch (key) {
+      case "late": {
+        if (!late.length) break;
+        const names = late.slice(0, 3).map((a) => `${a.patient.fullName} (${formatTimeInTz(a.startsAt, timezone)})`);
+        items.push({
+          key,
+          count: late.length,
+          label: plural(late.length, "patient late", "patients late"),
+          detail: `${names.join(" · ")}${late.length > 3 ? ` · ${late.length - 3} more` : ""}: not arrived yet`,
+          href: "/dashboard/appointments?view=day",
+          tone: "warning",
+        });
+        break;
+      }
+      case "staleShift": {
+        if (!staleShift) break;
+        items.push({
+          key,
+          count: 1,
+          label: "Your cash shift is still open",
+          detail: `opened ${formatDateInTz(staleShift.openedAt, timezone)}: close it before taking cash today`,
+          href: "/dashboard/finance/cash",
+          tone: "danger",
+        });
+        break;
+      }
       case "escalations": {
         if (!escalations) break;
         const due = oldestEscalation?.dueAt ?? null;

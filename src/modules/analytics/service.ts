@@ -2,6 +2,7 @@ import type { AppointmentStatus } from "@prisma/client";
 import { db, notDeleted } from "@/lib/db";
 import { addDays, dateKeyInTz, endOfDayInTz, startOfDayInTz } from "@/lib/time";
 import { getTenantTimezone } from "@/modules/appointments/service";
+import { dayBreakdown, type DayBreakdown } from "@/modules/appointments/day-summary";
 
 /**
  * Analytics aggregations for the ClinicMind overview dashboard. All queries are
@@ -38,6 +39,8 @@ export interface OverviewMetrics {
   appointmentsToday: number;
   appointmentsTodayDone: number;
   appointmentsTodayToCome: number;
+  /** Today's appointments as the desk counts them (late, waiting, in consultation, to come, done…), the same words as the schedule. */
+  todayBreakdown: DayBreakdown;
   /** Non-cancelled appointments on the same weekday a week ago. */
   appointmentsSameDayLastWeek: number;
   upcoming: number;
@@ -73,6 +76,7 @@ const ZERO: OverviewMetrics = {
   appointmentsToday: 0,
   appointmentsTodayDone: 0,
   appointmentsTodayToCome: 0,
+  todayBreakdown: { late: 0, waiting: 0, inConsultation: 0, toCome: 0, done: 0, noShow: 0, cancelled: 0, waitlisted: 0 },
   appointmentsSameDayLastWeek: 0,
   upcoming: 0,
   upcoming7: 0,
@@ -182,7 +186,13 @@ export async function getOverview(tenantId: string, at: Date = new Date()): Prom
       }),
     ]);
 
+    const todayList = await db.appointment.findMany({
+      where: { tenantId, ...notDeleted, startsAt: { gte: todayStart, lte: todayEnd } },
+      select: { startsAt: true, status: true },
+    });
+
     return {
+      todayBreakdown: dayBreakdown(todayList, now),
       patients,
       patientsWeekAgo,
       patientsNew7,

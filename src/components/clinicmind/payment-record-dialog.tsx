@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Alert, Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { DictationField } from "@/components/clinicmind/dictate-field";
 import { PatientPicker, type PatientOption } from "@/components/clinicmind/appointment-patient-picker";
-import Link from "next/link";
 import { ApiError, apiFetch, fieldErrors } from "@/lib/http";
 import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromLocalInput } from "@/lib/time";
 import { formatNumber } from "@/lib/utils";
-import { KIND_LABELS, METHOD_LABELS, PAYMENT_KINDS, PAYMENT_METHODS, type PaymentKindValue, type PaymentMethodValue } from "@/modules/finance/constants";
+import { KIND_LABELS, METHOD_LABELS, PAYMENT_METHODS, type PaymentKindValue, type PaymentMethodValue } from "@/modules/finance/constants";
 import { financeErrorMessage, type ProcedureChoice } from "./finance-shared";
 
 interface ProcedureListResponse {
@@ -26,23 +26,46 @@ interface PlanChoice {
   position: { left: number; next: { number: number; owed: number; dueKey: string; state: string } | null };
 }
 
+interface OpenInvoice {
+  id: string;
+  number: string | null;
+  due: number;
+  patientId: string;
+  patientName: string;
+}
+
+/** The kinds offered under "More details". A refund is its own action (owner only), never a kind picked here. */
+const TAKE_KINDS: PaymentKindValue[] = ["PAYMENT", "DEPOSIT", "CONSULTATION_FEE"];
+/** Card and POS are the same card machine to the desk: POS stays readable on old payments, it is not offered. */
+const METHODS = PAYMENT_METHODS.filter((m) => m !== "POS");
+
+/** Where the money goes: one choice for an invoice, an instalment plan or a procedure. */
+type Towards = "" | `invoice:${string}` | `plan:${string}` | `procedure:${string}`;
+
+/** Later than a few minutes from now: a payment is never dated ahead. */
+const isAhead = (d: Date) => d.getTime() > Date.now() + 5 * 60_000;
+
+type ShiftState = { state: "checking" } | { state: "open" } | { state: "none" } | { state: "stale"; day: string } | { state: "unknown" };
+
 /**
- * Record a payment: kind (payment, deposit, refund, consultation fee),
- * method, amount, date and time on the clinic clock, the procedure it goes
- * towards (optional), a reference and a dictated note. From the patient card
- * the patient is fixed; from the finance dashboard it is searched.
+ * Take money from a patient, or (`defaults.kind: "REFUND"`, the owner) give
+ * it back. The desk sees what it needs with a patient in front of it: what
+ * the money pays towards, the method and the amount (what is owed, filled
+ * in). The kind, the date and time on the clinic clock, a reference and a
+ * note wait under "More details". Cash goes into the cashier's open shift:
+ * the form says so as it opens and opens the shift in place, so nothing typed
+ * is lost. Other methods need no shift.
  */
 export function RecordPaymentDialog({
   timezone,
   patient: presetPatient = null,
   procedures: presetProcedures,
   defaults = {},
-  canRefund = false,
   onOpenChange,
   onDone,
 }: {
   timezone: string;
-  /** Money going back out is the owner's to give: refunds are offered to them only. */
+  /** Kept for callers; refunds are offered by the caller as their own action (`defaults.kind: "REFUND"`). */
   canRefund?: boolean;
   patient?: PatientOption | null;
   /** The patient's procedures, when the caller already has them; otherwise fetched once a patient is chosen. */
@@ -52,28 +75,47 @@ export function RecordPaymentDialog({
   onDone: () => void;
 }) {
   const id = useId();
-  const now = new Date();
+  const refund = defaults.kind === "REFUND";
+  const [now] = useState(() => new Date());
+  const today = dateKeyInTz(now, timezone);
   const [patient, setPatient] = useState<PatientOption | null>(presetPatient);
   const [kind, setKind] = useState<PaymentKindValue>(defaults.kind ?? "PAYMENT");
   const [method, setMethod] = useState<PaymentMethodValue>("CASH");
-  const [amount, setAmount] = useState(defaults.amount ? String(defaults.amount) : "");
-  const [date, setDate] = useState(dateKeyInTz(now, timezone));
+  const [amount, setAmount] = useState(defaults.amount && defaults.amount > 0 ? String(defaults.amount) : "");
+  const [date, setDate] = useState(today);
   const [time, setTime] = useState(formatTimeInTz(now, timezone));
-  const [procedureId, setProcedureId] = useState(defaults.procedureId ?? "");
+  const [towards, setTowards] = useState<Towards>(
+    defaults.instalmentPlanId ? `plan:${defaults.instalmentPlanId}` : defaults.procedureId ? `procedure:${defaults.procedureId}` : "",
+  );
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
   const [choices, setChoices] = useState<ProcedureChoice[] | null>(presetProcedures ?? null);
-  // The patient's invoices still to be paid: a payment can be matched to one by hand.
-  const [openInvoices, setOpenInvoices] = useState<{ id: string; number: string | null; due: number; patientId: string; patientName: string }[]>([]);
-  const [invoiceId, setInvoiceId] = useState("");
-  // The patient's active instalment plans (a family head's include the members'): a payment can go towards one.
+  const [openInvoices, setOpenInvoices] = useState<OpenInvoice[]>([]);
   const [plans, setPlans] = useState<PlanChoice[]>([]);
-  const [planId, setPlanId] = useState(defaults.instalmentPlanId ?? "");
   const [issues, setIssues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  // Money taken today goes into the cashier's open shift: without one, the way to the drawer.
-  const [noShift, setNoShift] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [shift, setShift] = useState<ShiftState>({ state: "checking" });
+  const [float, setFloat] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [shiftError, setShiftError] = useState<string | null>(null);
+
+  // Is there a shift for cash taken today? Asked once, as the form opens.
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{ shift: { openedAt: string; status: string } | null }>("/api/cash/shift")
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.shift || res.shift.status !== "OPEN") return setShift({ state: "none" });
+        const opened = dateKeyInTz(new Date(res.shift.openedAt), timezone);
+        setShift(opened < dateKeyInTz(new Date(), timezone) ? { state: "stale", day: opened } : { state: "open" });
+      })
+      .catch(() => !cancelled && setShift({ state: "unknown" }));
+    return () => {
+      cancelled = true;
+    };
+  }, [timezone]);
 
   // From the finance dashboard: load the chosen patient's open procedures.
   useEffect(() => {
@@ -92,33 +134,21 @@ export function RecordPaymentDialog({
             })),
         );
       })
-      .catch(() => {
-        if (!cancelled) setChoices([]);
-      });
+      .catch(() => !cancelled && setChoices([]));
     return () => {
       cancelled = true;
     };
   }, [patient, presetProcedures, timezone]);
 
+  // The head of a family can pay the members' invoices and plans too.
   useEffect(() => {
     if (!patient) return;
     let cancelled = false;
-    // The head of a family can pay the members' invoices too.
-    apiFetch<{ invoices: { id: string; number: string | null; due: number; patientId: string; patientName: string }[] }>(
-      `/api/invoices?patientId=${encodeURIComponent(patient.id)}&payable=1&status=OPEN&pageSize=50`,
-    )
+    apiFetch<{ invoices: OpenInvoice[] }>(`/api/invoices?patientId=${encodeURIComponent(patient.id)}&payable=1&status=OPEN&pageSize=50`)
       .then((res) => {
         if (!cancelled) setOpenInvoices(res.invoices.map((i) => ({ id: i.id, number: i.number, due: i.due, patientId: i.patientId, patientName: i.patientName })).filter((i) => i.due > 0));
       })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [patient]);
-
-  useEffect(() => {
-    if (!patient) return;
-    let cancelled = false;
     apiFetch<{ plans: PlanChoice[] }>(`/api/instalments?patientId=${encodeURIComponent(patient.id)}&payable=1&view=active&pageSize=20`)
       .then((res) => {
         if (!cancelled) setPlans(res.plans);
@@ -129,9 +159,48 @@ export function RecordPaymentDialog({
     };
   }, [patient]);
 
-  const chosenPlan = plans.find((p) => p.id === planId) ?? null;
-  const chosen = choices?.find((c) => c.id === procedureId) ?? null;
-  const chosenInvoice = openInvoices.find((i) => i.id === invoiceId) ?? null;
+  // What each choice may be: an invoice only for a payment, a plan for anything but a consultation fee.
+  const invoicesShown = kind === "PAYMENT" ? openInvoices : [];
+  const plansShown = kind !== "CONSULTATION_FEE" ? plans : [];
+  const [towardsKind, towardsId] = towards ? (towards.split(":") as ["invoice" | "plan" | "procedure", string]) : [null, ""];
+  const chosenInvoice = towardsKind === "invoice" ? (invoicesShown.find((i) => i.id === towardsId) ?? null) : null;
+  const chosenPlan = towardsKind === "plan" ? (plansShown.find((p) => p.id === towardsId) ?? null) : null;
+  const chosenProcedure = towardsKind === "procedure" ? (choices?.find((c) => c.id === towardsId) ?? null) : null;
+  const dueOn = (value: Towards): number | null => {
+    const [k, v] = value ? value.split(":") : [null, ""];
+    if (k === "invoice") return openInvoices.find((i) => i.id === v)?.due ?? null;
+    if (k === "plan") return plans.find((p) => p.id === v)?.position.next?.owed ?? null;
+    if (k === "procedure") return choices?.find((c) => c.id === v)?.balance ?? null;
+    return null;
+  };
+
+  function choose(value: Towards) {
+    setTowards(value);
+    const due = dueOn(value);
+    if (!refund && due && due > 0) setAmount(String(due));
+  }
+
+  const takenToday = date === today;
+  const needsShift = method === "CASH" && takenToday && (shift.state === "none" || shift.state === "stale");
+
+  async function openShiftHere() {
+    const value = Number(float.replace(/[,\s]/g, "") || "0");
+    if (!Number.isInteger(value) || value < 0) {
+      setShiftError("Whole EGP, 0 or more.");
+      return;
+    }
+    setOpening(true);
+    setShiftError(null);
+    try {
+      await apiFetch("/api/cash/shift", { method: "POST", body: { openingFloat: value } });
+      setShift({ state: "open" });
+      setError(null);
+    } catch (err) {
+      setShiftError(financeErrorMessage(err));
+    } finally {
+      setOpening(false);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -142,9 +211,10 @@ export function RecordPaymentDialog({
     if (!Number.isInteger(value) || value <= 0) next.amount = "Whole EGP, more than zero.";
     const paidAt = fromLocalInput(`${date}T${time}`, timezone);
     if (!paidAt) next.paidAt = "Enter a valid date and time.";
-    else if (paidAt.getTime() > Date.now() + 5 * 60_000) next.paidAt = "A payment cannot be in the future.";
-    if (kind === "REFUND" && !note.trim()) next.note = "Say why the money goes back.";
+    else if (isAhead(paidAt)) next.paidAt = "A payment cannot be in the future.";
+    if (refund && !note.trim()) next.note = "Say why the money goes back.";
     setIssues(next);
+    if (next.paidAt) setMoreOpen(true);
     if (Object.keys(next).length || !patient || !paidAt) return;
     setBusy(true);
     setError(null);
@@ -157,9 +227,9 @@ export function RecordPaymentDialog({
           method,
           amount: value,
           paidAt: paidAt.toISOString(),
-          procedureId: procedureId || undefined,
-          invoiceId: kind === "PAYMENT" && invoiceId ? invoiceId : undefined,
-          instalmentPlanId: kind !== "CONSULTATION_FEE" && planId ? planId : undefined,
+          procedureId: chosenProcedure?.id,
+          invoiceId: chosenInvoice?.id,
+          instalmentPlanId: chosenPlan?.id,
           reference: reference.trim() || undefined,
           note: note.trim() || undefined,
         },
@@ -168,32 +238,44 @@ export function RecordPaymentDialog({
     } catch (err) {
       const fields = fieldErrors(err);
       setIssues(fields);
-      setNoShift(err instanceof ApiError && (err.code === "no_shift" || err.code === "stale_shift"));
-      setError(Object.keys(fields).length ? "Please check the highlighted fields." : financeErrorMessage(err));
+      if (fields.paidAt || fields.reference || (!refund && fields.note) || fields.kind) setMoreOpen(true);
+      if (err instanceof ApiError && err.code === "no_shift") {
+        setShift({ state: "none" });
+        setError(null);
+      } else if (err instanceof ApiError && err.code === "stale_shift") {
+        const day = (err.body as { day?: string } | null)?.day ?? "an earlier day";
+        setShift({ state: "stale", day });
+        setError(null);
+      } else {
+        setError(Object.keys(fields).length ? "Please check the highlighted fields." : financeErrorMessage(err));
+      }
     } finally {
       setBusy(false);
     }
   }
 
   const issue = (key: string) => (issues[key] ? <span className="text-danger">{issues[key]}</span> : undefined);
+  const towardsHint =
+    issue("invoiceId") ??
+    issue("instalmentPlanId") ??
+    issue("procedureId") ??
+    (chosenPlan?.position.next
+      ? `Next: ${chosenPlan.position.next.number === 0 ? "the down payment" : `instalment ${chosenPlan.position.next.number}`} · ${formatNumber(chosenPlan.position.next.owed)} EGP · due ${formatDateInTz(new Date(`${chosenPlan.position.next.dueKey}T12:00:00Z`), timezone)}${chosenPlan.position.next.state === "OVERDUE" ? " · overdue" : ""}`
+      : chosenInvoice
+        ? `To pay on it: ${formatNumber(chosenInvoice.due)} EGP`
+        : chosenProcedure && chosenProcedure.balance > 0
+          ? `Balance on it: ${formatNumber(chosenProcedure.balance)} EGP`
+          : kind === "PAYMENT" && invoicesShown.length
+            ? "The oldest open invoice is paid first"
+            : undefined);
+  const anyTowards = invoicesShown.length + plansShown.length + (choices?.length ?? 0) > 0;
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent title="Record a payment" description={`Whole EGP · times on the clinic clock (${timezone}).`} className="max-w-xl">
+      <DialogContent title={refund ? "Give a refund" : "Take a payment"} description={refund ? "Money going back to the patient, out of their credit." : undefined} className="max-w-lg">
         <form onSubmit={submit} className="space-y-4" noValidate>
-          {error ? (
-            <Alert>
-              {error}
-              {noShift ? (
-                <>
-                  {" "}
-                  <Link href="/dashboard/finance/cash" className="font-medium underline underline-offset-2">
-                    Open the cash drawer
-                  </Link>
-                </>
-              ) : null}
-            </Alert>
-          ) : null}
+          {error ? <Alert>{error}</Alert> : null}
+
           {presetPatient ? (
             <p className="text-sm">
               <span className="data-label mr-2">Patient</span>
@@ -204,30 +286,54 @@ export function RecordPaymentDialog({
               value={patient}
               onChange={(p) => {
                 setPatient(p);
-                setProcedureId("");
+                setTowards("");
                 setChoices(null);
-                setInvoiceId("");
                 setOpenInvoices([]);
-                setPlanId("");
                 setPlans([]);
               }}
               error={issues.patientId}
             />
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Kind" htmlFor={`${id}-kind`} hint={issue("kind")}>
-              <Select id={`${id}-kind`} value={kind} onChange={(e) => setKind(e.target.value as PaymentKindValue)}>
-                {PAYMENT_KINDS.filter((k) => k !== "REFUND" || canRefund).map((k) => (
-                  <option key={k} value={k}>
-                    {KIND_LABELS[k]}
-                  </option>
-                ))}
+          {patient && anyTowards ? (
+            <Field label={refund ? "From" : "Pays towards"} htmlFor={`${id}-towards`} hint={towardsHint}>
+              <Select id={`${id}-towards`} value={towards} onChange={(e) => choose(e.target.value as Towards)} disabled={choices === null && !presetProcedures}>
+                <option value="">{refund ? "The patient's credit" : invoicesShown.length ? "Oldest open invoice first" : "Nothing in particular"}</option>
+                {invoicesShown.length ? (
+                  <optgroup label="Invoices">
+                    {invoicesShown.map((i) => (
+                      <option key={i.id} value={`invoice:${i.id}`}>
+                        {i.number} · {formatNumber(i.due)} EGP to pay{i.patientId !== patient.id ? ` · ${i.patientName}` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {plansShown.length ? (
+                  <optgroup label="Instalment plans">
+                    {plansShown.map((p) => (
+                      <option key={p.id} value={`plan:${p.id}`}>
+                        {p.title} · {formatNumber(p.position.left)} EGP left{p.patient.id !== patient.id ? ` · ${p.patient.fullName}` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {choices?.length ? (
+                  <optgroup label="Procedures">
+                    {choices.map((c) => (
+                      <option key={c.id} value={`procedure:${c.id}`}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
               </Select>
             </Field>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Method" htmlFor={`${id}-method`} hint={issue("method")}>
               <Select id={`${id}-method`} value={method} onChange={(e) => setMethod(e.target.value as PaymentMethodValue)}>
-                {PAYMENT_METHODS.map((m) => (
+                {METHODS.map((m) => (
                   <option key={m} value={m}>
                     {METHOD_LABELS[m]}
                   </option>
@@ -243,109 +349,105 @@ export function RecordPaymentDialog({
                 aria-invalid={issues.amount ? true : undefined}
                 placeholder="e.g. 2500"
                 required
+                autoFocus={!amount}
               />
             </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Date" htmlFor={`${id}-date`} hint={issue("paidAt")}>
-              <Input id={`${id}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={issues.paidAt ? true : undefined} />
-            </Field>
-            <Field label="Time" htmlFor={`${id}-time`}>
-              <Input id={`${id}-time`} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-            </Field>
-          </div>
+          {needsShift ? (
+            <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-3" role="status">
+              {shift.state === "stale" ? (
+                <p className="text-sm">
+                  Your cash drawer shift from {shift.day} is still open. Close it before taking cash today, or take this payment by card or another method.{" "}
+                  <Link href="/dashboard/finance/cash" target="_blank" className="font-medium text-accent underline-offset-2 hover:underline">
+                    Open the cash drawer in a new tab
+                  </Link>
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm">Cash goes into your cash drawer shift, and you haven&apos;t opened one today. Open it here; the payment stays as you typed it.</p>
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Field label="Cash in the drawer (EGP)" htmlFor={`${id}-float`}>
+                        <Input id={`${id}-float`} inputMode="numeric" value={float} onChange={(e) => setFloat(e.target.value)} placeholder="0" />
+                      </Field>
+                    </div>
+                    <Button type="button" variant="outline" onClick={() => void openShiftHere()} disabled={opening} className="h-10 shrink-0">
+                      {opening ? "Opening…" : "Open my shift"}
+                    </Button>
+                  </div>
+                  {shiftError ? <p className="text-xs text-danger">{shiftError}</p> : null}
+                </>
+              )}
+            </div>
+          ) : null}
 
-          {patient && kind !== "CONSULTATION_FEE" && plans.length ? (
-            <Field
-              label="Towards an instalment plan"
-              htmlFor={`${id}-plan`}
-              hint={
-                issue("instalmentPlanId") ??
-                (chosenPlan?.position.next
-                  ? `Next: ${chosenPlan.position.next.number === 0 ? "the down payment" : `instalment ${chosenPlan.position.next.number}`} · ${formatNumber(chosenPlan.position.next.owed)} EGP · due ${formatDateInTz(new Date(`${chosenPlan.position.next.dueKey}T12:00:00Z`), timezone)}${chosenPlan.position.next.state === "OVERDUE" ? " · overdue" : ""}`
-                  : "Optional · it covers the plan's instalments in order")
-              }
-            >
-              <div className="flex gap-2">
-                <Select id={`${id}-plan`} value={planId} onChange={(e) => setPlanId(e.target.value)}>
-                  <option value="">None</option>
-                  {plans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title} · {formatNumber(p.position.left)} EGP left{p.patient.id !== patient.id ? ` · ${p.patient.fullName}` : ""}
-                    </option>
-                  ))}
-                </Select>
-                {chosenPlan?.position.next && kind !== "REFUND" ? (
-                  <Button type="button" variant="outline" size="sm" className="h-10 shrink-0" onClick={() => setAmount(String(chosenPlan.position.next!.owed))}>
-                    What is due
-                  </Button>
-                ) : null}
-              </div>
-            </Field>
-          ) : null}
-          {patient && kind === "PAYMENT" && openInvoices.length ? (
-            <Field label="Towards an invoice" htmlFor={`${id}-invoice`} hint={issue("invoiceId") ?? (chosenInvoice ? `To pay on it: ${formatNumber(chosenInvoice.due)} EGP` : "Otherwise the oldest open invoice is paid first")}>
-              <div className="flex gap-2">
-                <Select id={`${id}-invoice`} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
-                  <option value="">Oldest open invoice first</option>
-                  {openInvoices.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.number} · {formatNumber(i.due)} EGP to pay{i.patientId !== patient.id ? ` · ${i.patientName}` : ""}
-                    </option>
-                  ))}
-                </Select>
-                {chosenInvoice ? (
-                  <Button type="button" variant="outline" size="sm" className="h-10 shrink-0" onClick={() => setAmount(String(chosenInvoice.due))}>
-                    What is due
-                  </Button>
-                ) : null}
-              </div>
-            </Field>
-          ) : null}
-          {patient ? (
-            <Field
-              label="Towards a procedure"
-              htmlFor={`${id}-procedure`}
-              hint={issue("procedureId") ?? (chosen && chosen.balance > 0 ? `Balance on it: ${formatNumber(chosen.balance)} EGP` : "Optional")}
-            >
-              <div className="flex gap-2">
-                <Select id={`${id}-procedure`} value={procedureId} onChange={(e) => setProcedureId(e.target.value)} disabled={choices === null}>
-                  <option value="">{choices === null ? "Loading…" : "None"}</option>
-                  {(choices ?? []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </Select>
-                {chosen && chosen.balance > 0 && kind !== "REFUND" ? (
-                  <Button type="button" variant="outline" size="sm" className="h-10 shrink-0" onClick={() => setAmount(String(chosen.balance))}>
-                    Full balance
-                  </Button>
-                ) : null}
-              </div>
+          {refund ? (
+            <Field label="Reason" htmlFor={`${id}-note`} hint={issue("note") ?? "Required: why the money goes back"}>
+              <DictationField onDictated={setNote} disabled={busy} patientId={patient?.id ?? null}>
+                <Textarea id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} className="min-h-[4.5rem]" />
+              </DictationField>
             </Field>
           ) : null}
 
-          <Field label="Reference" htmlFor={`${id}-reference`} hint={issue("reference") ?? "Optional · receipt, POS or transfer number"}>
-            <DictationField multiline={false} onDictated={setReference} disabled={busy}>
-              <Input id={`${id}-reference`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} />
-            </DictationField>
-          </Field>
-          <Field label={kind === "REFUND" ? "Reason" : "Note"} htmlFor={`${id}-note`} hint={issue("note") ?? (kind === "REFUND" ? "Required: why the money goes back" : "Optional")}>
-            <DictationField onDictated={setNote} disabled={busy} patientId={patient?.id ?? null}>
-              <Textarea id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} className="min-h-[4.5rem]" />
-            </DictationField>
-          </Field>
+          <details open={moreOpen} onToggle={(e) => setMoreOpen((e.target as HTMLDetailsElement).open)} className="group rounded-lg border border-border">
+            <summary className="cursor-pointer list-none px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
+              More details
+              <span className="ml-1 text-xs">
+                ({[!refund && kind !== "PAYMENT" ? KIND_LABELS[kind] : null, takenToday ? "today" : date, reference ? "reference" : null, !refund && note ? "note" : null].filter(Boolean).join(" · ")})
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-border p-3">
+              {!refund ? (
+                <Field label="What it is" htmlFor={`${id}-kind`} hint={issue("kind")}>
+                  <Select
+                    id={`${id}-kind`}
+                    value={kind}
+                    onChange={(e) => {
+                      const k = e.target.value as PaymentKindValue;
+                      setKind(k);
+                      if ((k !== "PAYMENT" && towardsKind === "invoice") || (k === "CONSULTATION_FEE" && towardsKind === "plan")) setTowards("");
+                    }}
+                  >
+                    {TAKE_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {KIND_LABELS[k]}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Date" htmlFor={`${id}-date`} hint={issue("paidAt") ?? (takenToday ? undefined : "Entered for an earlier day: in no cash shift")}>
+                  <Input id={`${id}-date`} type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} aria-invalid={issues.paidAt ? true : undefined} />
+                </Field>
+                <Field label={`Time (${timezone.split("/").pop()?.replace("_", " ")})`} htmlFor={`${id}-time`}>
+                  <Input id={`${id}-time`} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                </Field>
+              </div>
+              <Field label="Reference" htmlFor={`${id}-reference`} hint={issue("reference") ?? "Optional · receipt, card machine or transfer number"}>
+                <DictationField multiline={false} onDictated={setReference} disabled={busy}>
+                  <Input id={`${id}-reference`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} />
+                </DictationField>
+              </Field>
+              {!refund ? (
+                <Field label="Note" htmlFor={`${id}-note`} hint={issue("note") ?? "Optional"}>
+                  <DictationField onDictated={setNote} disabled={busy} patientId={patient?.id ?? null}>
+                    <Textarea id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} className="min-h-[4.5rem]" />
+                  </DictationField>
+                </Field>
+              ) : null}
+            </div>
+          </details>
 
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline" disabled={busy}>
-                Close
+                Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Record payment"}
+            <Button type="submit" disabled={busy || needsShift}>
+              {busy ? "Saving…" : refund ? "Give the refund" : amount && Number(amount.replace(/[,\s]/g, "")) > 0 ? `Take ${formatNumber(Number(amount.replace(/[,\s]/g, "")))} EGP` : "Take payment"}
             </Button>
           </DialogFooter>
         </form>

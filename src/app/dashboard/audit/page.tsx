@@ -23,6 +23,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { AuditFilters } from "@/components/clinicmind/audit-filters";
 import { CsvLink, NotForRole } from "@/components/clinicmind/report-shared";
+import { SettingsTabs, settingsTabsFor } from "@/components/dashboard/settings-tabs";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Audit log" };
@@ -57,7 +58,8 @@ function recordHref(row: AuditRow): string | null {
 }
 
 /**
- * `/dashboard/audit` — the clinic's audit log for the owner (`audit:read`):
+ * `/dashboard/audit` — the clinic's audit log for the owner (`audit:read`),
+ * shown as the last tab of Settings:
  * every change to records and settings, sign-ins, exports and record views,
  * searchable by person, patient, activity and date, exportable to CSV.
  * Entries cannot be edited or deleted (enforced by the database).
@@ -90,6 +92,9 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
+      <SectionTitle title="Settings" description="Your clinic's branding, team, messages and integrations, one section at a time." />
+      <SettingsTabs tabs={settingsTabsFor(ctx.role, !!ctx.userId)} active="audit" />
+
       <SectionTitle
         title="Audit log"
         description="Who did what, and when: every change to records and settings, sign-ins and exports. Entries cannot be edited or deleted."

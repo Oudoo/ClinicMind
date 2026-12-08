@@ -327,7 +327,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
                 {countdown.label}
               </span>
               <AppointmentStatusBadge status={a.status} awaitingSince={a.confirmationRequestedAt} />
-              <BalanceChip balance={a.patientBalance} />
+              <BalanceChip balance={a.patientBalance} payPatientId={a.patientId} />
             </div>
             <p className="mt-3 text-sm text-muted-foreground">
               <span className="text-foreground">{a.reason ?? "No reason given"}</span> · {KIND_LABEL[a.kind]} · {a.doctor?.fullName ?? "No doctor"}

@@ -34,6 +34,7 @@ import {
 } from "./consultation-safety";
 import { SummaryCheck, mentionSignature } from "./consultation-summary-check";
 import { EvidencePanel } from "./evidence-panel";
+import { setReviewUnsigned } from "./review-guard";
 
 type ListKey = "symptoms" | "diagnoses" | "tests" | "followUps";
 
@@ -60,6 +61,8 @@ export interface ConsultationReviewProps {
   /** The AI draft: the baseline the edit count (and the audit row) compare against. */
   draft: ClinicalExtraction;
   draftSummary: string;
+  /** What the AI drafted from, shown beside the draft so each line can be checked against it. */
+  transcript?: string | null;
   appointment: AppointmentOption | null;
   /** Nothing could be extracted: the editor starts blank on purpose and says so. */
   empty: boolean;
@@ -85,7 +88,7 @@ export interface ConsultationReviewProps {
  * unless rewritten or confirmed. The server repeats every check on signing.
  */
 export function ConsultationReview(props: ConsultationReviewProps) {
-  const { consultationId, patient, draft, draftSummary, empty, canDiscard, canAskEvidence = false, onSigned, onClosed, onNew } = props;
+  const { consultationId, patient, draft, draftSummary, transcript = null, empty, canDiscard, canAskEvidence = false, onSigned, onClosed, onNew } = props;
   const { toast } = useToast();
 
   const [lists, setLists] = useState<Record<ListKey, string[]>>(() => ({
@@ -143,6 +146,19 @@ export function ConsultationReview(props: ConsultationReviewProps) {
     () => countEdits(draft, draftSummary, lists, medications, summary),
     [draft, draftSummary, lists, medications, summary],
   );
+  // Unsigned work: leaving asks first (the workspace's other drafts, a new consultation, closing the tab).
+  const unsignedWork = !signed && (edits > 0 || stopIds.size > 0 || Object.values(reasons).some((r) => r.trim()));
+  useEffect(() => {
+    setReviewUnsigned(unsignedWork);
+    if (!unsignedWork) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsignedWork]);
+  useEffect(() => () => setReviewUnsigned(false), []);
+
   const prescribedKeys = useMemo(
     () => new Set(medications.filter((m) => m.name.trim()).map((m) => medicationKey(m))),
     [medications],
@@ -292,6 +308,15 @@ export function ConsultationReview(props: ConsultationReviewProps) {
         </p>
       ) : null}
 
+      {transcript ? (
+        <details className="rounded-lg border border-border">
+          <summary className="cursor-pointer list-none px-3 py-2 text-sm text-muted-foreground hover:text-foreground">Transcript the draft was made from</summary>
+          <p className="max-h-64 overflow-y-auto whitespace-pre-wrap border-t border-border px-3 py-2 text-sm leading-relaxed" dir="auto">
+            {transcript}
+          </p>
+        </details>
+      ) : null}
+
       {appointment ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4 text-sm">
           <span className="flex min-w-0 items-start gap-2">
@@ -402,7 +427,8 @@ export function ConsultationReview(props: ConsultationReviewProps) {
 
       {formError ? <Alert>{formError}</Alert> : null}
 
-      <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Sign stays in reach however long the draft is. */}
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col-reverse gap-2 rounded-b-[inherit] border-t border-border bg-card px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
         {canDiscard ? <DiscardButton consultationId={consultationId} disabled={busy} onDone={onClosed} /> : <span />}
         <div className="flex flex-col items-stretch gap-1 sm:items-end">
           <Button

@@ -14,13 +14,12 @@ import {
   MessagesSquare,
   Settings,
   Building2,
-  Workflow,
+  LifeBuoy,
   UserPlus,
   HeartPulse,
   Banknote,
   ChartColumn,
   ChevronDown,
-  ScrollText,
   Menu,
   Search,
   X,
@@ -43,6 +42,7 @@ import { onAuthChange } from "@/lib/auth/browser-session";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { UserMenu, type ShellUser } from "@/components/dashboard/user-menu";
 
@@ -117,9 +117,8 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
     label: "Clinic",
     items: [
       { href: "/dashboard/reports", label: "Reports", icon: ChartColumn, permission: "reports:read" },
-      { href: "/dashboard/clinic-ai", label: "Clinic AI", icon: Workflow },
-      { href: "/dashboard/audit", label: "Audit log", icon: ScrollText, permission: "audit:read" },
-      { href: "/dashboard/settings", label: "Settings", icon: Settings },
+      { href: "/dashboard/guide", label: "How do I…", icon: LifeBuoy },
+      { href: "/dashboard/settings", label: "Settings", icon: Settings, also: ["/dashboard/audit"] },
     ],
   },
 };
@@ -404,6 +403,9 @@ export function DashboardShell({
                   <Search className="h-5 w-5" />
                 </Link>
               ) : null}
+              <Link href="/dashboard/guide" className={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="How do I…" title="How do I…">
+                <LifeBuoy className="h-4 w-4" />
+              </Link>
               <NotificationBell />
               <ThemeToggle />
               <UserMenu user={user} />

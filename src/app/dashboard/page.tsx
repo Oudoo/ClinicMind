@@ -11,6 +11,7 @@ import { formatNumber } from "@/lib/utils";
 import { NextAppointmentHero } from "@/components/clinicmind/next-appointment-hero";
 import { AttentionCard } from "@/components/clinicmind/attention-card";
 import { TodayRail } from "@/components/clinicmind/today-rail";
+import { daySummaryText } from "@/modules/appointments/day-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -68,7 +69,7 @@ export default async function OverviewPage() {
   const booked = m?.appointmentsToday ?? 0;
   const day = [
     w ? longDay(w.today) : null,
-    m ? (booked ? `${formatNumber(booked)} ${booked === 1 ? "appointment" : "appointments"}: ${formatNumber(m.appointmentsTodayDone)} done, ${formatNumber(m.appointmentsTodayToCome)} to come` : "no appointments today") : null,
+    m ? (booked ? `${formatNumber(booked)} ${booked === 1 ? "appointment" : "appointments"}: ${daySummaryText(m.todayBreakdown, { includeClosed: false }) || "none left today"}` : "no appointments today") : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -78,7 +79,7 @@ export default async function OverviewPage() {
       label: "Appointments today",
       value: formatNumber(booked),
       delta: <DeltaChip current={booked} previous={m?.appointmentsSameDayLastWeek} goodWhen="up" currentLabel={labels?.today[0]} previousLabel={labels?.today[1]} />,
-      hint: `${formatNumber(m?.appointmentsTodayDone ?? 0)} done · ${formatNumber(m?.appointmentsTodayToCome ?? 0)} to come`,
+      hint: m ? daySummaryText(m.todayBreakdown, { includeClosed: false }) || "none left today" : undefined,
     },
     upcoming: {
       label: "Next 7 days",

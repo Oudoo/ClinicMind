@@ -120,13 +120,23 @@ export function openShiftOf(client: Tx | typeof db, tenantId: string, userId: st
 }
 
 /**
- * Where money recorded now goes. Dated today: into the actor's open shift
+ * Where money recorded now goes. Cash dated today: into the actor's open shift
  * (required, and opened today), at the shift's branch, where the drawer is.
- * Entered late for an earlier day, or recorded by no one at the desk (an
- * import): into no shift, at its visit's branch, else the cashier's, else the
- * first. Either way, never on a day signed off.
+ * Any other method dated today (card, InstaPay, transfer…): into the actor's
+ * shift when one of today's is open, so the close still counts the card
+ * machine; without one it is taken anyway, into no shift, like money entered
+ * late. Entered late for an earlier day, or recorded by no one at the desk
+ * (an import): into no shift, at its visit's branch, else the cashier's, else
+ * the first. Either way, never on a day signed off.
  */
-export async function cashFor(tx: Tx, tenantId: string, actorId: string | null | undefined, paidAt: Date, visitBranch: () => Promise<string | null>): Promise<{ shiftId: string | null; clinicId: string | null }> {
+export async function cashFor(
+  tx: Tx,
+  tenantId: string,
+  actorId: string | null | undefined,
+  paidAt: Date,
+  visitBranch: () => Promise<string | null>,
+  method: PaymentMethodValue = "CASH",
+): Promise<{ shiftId: string | null; clinicId: string | null }> {
   const shift = actorId ? await openShiftOf(tx, tenantId, actorId) : null;
   const visit = await visitBranch();
   const clinicId = shift?.clinicId ?? visit ?? (await defaultClinicId(tx, tenantId));
@@ -142,9 +152,15 @@ export async function cashFor(tx: Tx, tenantId: string, actorId: string | null |
     await assertOpen(booked);
     return { shiftId: null, clinicId: booked };
   }
+  // Not cash: no drawer is needed, so no shift of today's means no shift at all.
+  if (method !== "CASH" && (!shift || dateKeyInTz(shift.openedAt, tz) < today)) {
+    const booked = visit ?? clinicId;
+    await assertOpen(booked);
+    return { shiftId: null, clinicId: booked };
+  }
   await assertOpen(clinicId);
   if (!shift) {
-    throw new FinanceError(409, "no_shift", "money is taken in an open shift", { message: "Open your shift first (Cash drawer): money taken today goes into it." });
+    throw new FinanceError(409, "no_shift", "money is taken in an open shift", { message: "Open your shift first (Cash drawer): cash taken today goes into it." });
   }
   // A shift is one day's: one left open from an earlier day takes nothing more.
   const opened = dateKeyInTz(shift.openedAt, tz);

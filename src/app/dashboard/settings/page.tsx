@@ -17,6 +17,7 @@ import { discountLimits } from "@/modules/finance/discounts";
 import { ReminderSettingsCard } from "@/components/clinicmind/reminder-settings-card";
 import { readReminderSettings } from "@/modules/messaging/reminder-settings";
 import { getTenantTimezone } from "@/modules/appointments/service";
+import { SettingsTabs, resolveSettingsTab, settingsTabsFor } from "@/components/dashboard/settings-tabs";
 
 const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> = {
   ACTIVE: "success",
@@ -26,9 +27,16 @@ const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> 
 
 export const dynamic = "force-dynamic";
 
-export default async function SettingsPage() {
+/**
+ * `/dashboard/settings?tab=` — one section at a time (see settings-tabs.tsx);
+ * only the open section's data is read. The audit log is the last tab, at its
+ * own route.
+ */
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const ctx = await getActingContext();
   if (!ctx) return null;
+  const tabs = settingsTabsFor(ctx.role, !!ctx.userId);
+  const tab = resolveSettingsTab((await searchParams).tab, tabs);
 
   const tenant = await db.tenant
     .findUnique({
@@ -41,7 +49,7 @@ export default async function SettingsPage() {
     .catch(() => null);
 
   const canManageUsers = can(ctx.role, "users:manage");
-  const team = canManageUsers
+  const team = canManageUsers && tab === "team"
     ? await db.user.findMany({
         where: { tenantId: ctx.tenantId, deletedAt: null },
         orderBy: { createdAt: "asc" },
@@ -55,62 +63,65 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <SectionTitle
-        title="Settings & Integration"
-        description="White-label this tenant, connect a custom domain, and embed ClinicMind anywhere."
-      />
+      <SectionTitle title="Settings" description="Your clinic's branding, team, messages and integrations, one section at a time." />
+      <SettingsTabs tabs={tabs} active={tab} />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="space-y-4">
-          <SectionTitle title="Branding" description="Each client runs their own white-labeled version." />
-          {can(ctx.role, "tenant:manage") ? (
-            <BrandingForm initial={brandingOf(branding)} target={{ kind: "own" }} fallbackProductName={BRAND.productName} />
-          ) : (
-            <>
-              <Row label="Product name" value={branding?.productName ?? BRAND.productName} />
-              <Row
-                label="Accent color"
-                value={
-                  <span className="flex items-center gap-2">
-                    <span className="h-4 w-4 rounded border border-border" style={{ background: accent }} />
-                    <span className="tabular-nums text-xs">{accent}</span>
-                  </span>
-                }
-              />
-              <Row label="Logo" value={branding?.logoUrl ? "Custom" : "Default"} />
-            </>
-          )}
-        </Card>
+      {tab === "branding" ? (
+        <div className="max-w-2xl">
+          <Card className="space-y-4">
+            <SectionTitle title="Branding" description="Each client runs their own white-labeled version." />
+            {can(ctx.role, "tenant:manage") ? (
+              <BrandingForm initial={brandingOf(branding)} target={{ kind: "own" }} fallbackProductName={BRAND.productName} />
+            ) : (
+              <>
+                <Row label="Product name" value={branding?.productName ?? BRAND.productName} />
+                <Row
+                  label="Accent color"
+                  value={
+                    <span className="flex items-center gap-2">
+                      <span className="h-4 w-4 rounded border border-border" style={{ background: accent }} />
+                      <span className="tabular-nums text-xs">{accent}</span>
+                    </span>
+                  }
+                />
+                <Row label="Logo" value={branding?.logoUrl ? "Custom" : "Default"} />
+              </>
+            )}
+          </Card>
+        </div>
+      ) : null}
 
-        <Card className="space-y-4">
-          <SectionTitle title="Custom Domain" description="Serve the tool from the client's own domain." />
-          <Row
-            label="Domain"
-            value={tenant?.customDomain ?? <span className="text-muted-foreground">not set</span>}
-          />
-          <Row
-            label="Status"
-            value={
-              tenant?.customDomainVerified ? (
-                <Badge tone="success">verified</Badge>
-              ) : (
-                <Badge tone="warning">pending DNS</Badge>
-              )
-            }
-          />
-          <Row label="Subdomain" value={`${ctx.tenantSlug}.${env.ROOT_DOMAIN}`} />
-        </Card>
-      </div>
+      {tab === "domain" ? (
+        <div className="max-w-2xl">
+          <Card className="space-y-4">
+            <SectionTitle title="Custom Domain" description="Serve the tool from the client's own domain." />
+            <Row
+              label="Domain"
+              value={tenant?.customDomain ?? <span className="text-muted-foreground">not set</span>}
+            />
+            <Row
+              label="Status"
+              value={
+                tenant?.customDomainVerified ? (
+                  <Badge tone="success">verified</Badge>
+                ) : (
+                  <Badge tone="warning">pending DNS</Badge>
+                )
+              }
+            />
+            <Row label="Subdomain" value={`${ctx.tenantSlug}.${env.ROOT_DOMAIN}`} />
+          </Card>
+        </div>
+      ) : null}
 
-      {can(ctx.role, "patients:write") || can(ctx.role, "payments:write") ? <DiscountLimitsCard initial={await discountLimits(ctx.tenantId)} canEdit={can(ctx.role, "tenant:manage")} /> : null}
-
-      <NotificationPreferences tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} />
-      <MessagingIntegrationCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} />
-      {can(ctx.role, "appointments:read") ? (
+      {tab === "discounts" ? <DiscountLimitsCard initial={await discountLimits(ctx.tenantId)} canEdit={can(ctx.role, "tenant:manage")} /> : null}
+      {tab === "notifications" ? <NotificationPreferences tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
+      {tab === "messaging" ? <MessagingIntegrationCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
+      {tab === "reminders" ? (
         <ReminderSettingsCard initial={await readReminderSettings(ctx.tenantId)} canEdit={can(ctx.role, "tenant:manage")} timezone={await getTenantTimezone(ctx.tenantId)} />
       ) : null}
 
-      {canManageUsers ? (
+      {tab === "team" && canManageUsers ? (
         <Card className="space-y-4">
           <SectionTitle
             title="Team"
@@ -165,31 +176,33 @@ export default async function SettingsPage() {
         </Card>
       ) : null}
 
-      <Card className="space-y-4">
-        <SectionTitle
-          title="Embed on your website"
-          description="Drop ClinicMind into the clinic's website or another portal."
-          action={
-            <Badge tone={embed?.enabled ? "success" : "default"}>
-              {embed?.enabled ? "embedding enabled" : "embedding off"}
-            </Badge>
-          }
-        />
-        <Row
-          label="Allowed origins"
-          value={
-            embed?.allowedOrigins?.length
-              ? embed.allowedOrigins.join(", ")
-              : "none configured — token requests are refused"
-          }
-        />
-        <EmbedSecretCard
-          secretPrefix={embed?.secretPrefix ?? null}
-          rotatedAt={embed?.secretRotatedAt?.toISOString() ?? null}
-          canRotate={can(ctx.role, "embed:manage")}
-        />
-        <EmbedInstructions appUrl={env.APP_URL} tenantSlug={ctx.tenantSlug} />
-      </Card>
+      {tab === "embed" ? (
+        <Card className="space-y-4">
+          <SectionTitle
+            title="Embed on your website"
+            description="Drop ClinicMind into the clinic's website or another portal."
+            action={
+              <Badge tone={embed?.enabled ? "success" : "default"}>
+                {embed?.enabled ? "embedding enabled" : "embedding off"}
+              </Badge>
+            }
+          />
+          <Row
+            label="Allowed origins"
+            value={
+              embed?.allowedOrigins?.length
+                ? embed.allowedOrigins.join(", ")
+                : "none configured — token requests are refused"
+            }
+          />
+          <EmbedSecretCard
+            secretPrefix={embed?.secretPrefix ?? null}
+            rotatedAt={embed?.secretRotatedAt?.toISOString() ?? null}
+            canRotate={can(ctx.role, "embed:manage")}
+          />
+          <EmbedInstructions appUrl={env.APP_URL} tenantSlug={ctx.tenantSlug} />
+        </Card>
+      ) : null}
     </div>
   );
 }

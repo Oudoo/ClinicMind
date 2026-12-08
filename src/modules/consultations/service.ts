@@ -569,12 +569,13 @@ type ListRow = Prisma.ConsultationGetPayload<{ select: typeof listSelect }>;
  */
 export async function listConsultations(
   tenantId: string,
-  opts: ListQuery & { page: number; pageSize: number },
+  opts: ListQuery & { page: number; pageSize: number; doctorId?: string | null },
 ): Promise<ConsultationListResponse> {
   const where: Prisma.ConsultationWhereInput = {
     tenantId,
     ...(opts.status ? { status: opts.status } : {}),
     ...(opts.patientId ? { patientId: opts.patientId } : {}),
+    ...(opts.doctorId ? { doctorId: opts.doctorId } : {}),
   };
   const [total, rows] = await Promise.all([
     db.consultation.count({ where }),

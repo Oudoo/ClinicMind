@@ -137,8 +137,8 @@ export async function recordPayment(tenantId: string, rawInput: unknown, actor: 
     if (invoice && invoice.status !== "ISSUED" && invoice.status !== "PART_PAID") {
       throw new FinanceError(409, "invalid_state", "the invoice has nothing to pay", { status: invoice.status, action: "paid", message: `Invoice ${invoice.number ?? ""} has nothing left to pay.` });
     }
-    // Taken today: into the cashier's open shift, at its branch; entered late for an earlier day: into no shift.
-    const { shiftId, clinicId } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, input));
+    // Taken today: into the cashier's open shift, at its branch (cash needs one); entered late for an earlier day: into no shift.
+    const { shiftId, clinicId } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, input), input.method);
     const receipt = clinicId ? await takeNumber(tx, tenantId, clinicId, input.kind === "REFUND" ? "REFUND" : "RECEIPT") : null;
     const payment = await tx.payment.create({
       data: {

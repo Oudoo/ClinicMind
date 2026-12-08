@@ -1,8 +1,8 @@
 /**
  * The cash drawer over the real route handlers and the test database: a
- * cashier opens one shift at a time with the float; money dated today is
+ * cashier opens one shift at a time with the float; cash dated today is
  * taken only in an open shift (a deposit with a procedure too) and goes into
- * it; money entered late for an earlier day belongs to no shift; a shift left
+ * it, other methods into the shift when one is open and else into none; money entered late for an earlier day belongs to no shift; a shift left
  * open from an earlier day takes nothing more; the close counts every method
  * that moved, a difference needs its reason, and a closed shift never changes;
  * the owner sees the day (the shifts, the money outside them, the totals) and
@@ -152,6 +152,11 @@ describe.skipIf(!dbTestsEnabled)("cash drawer routes", () => {
       expect(noShift.res.status).toBe(409);
       expect(noShift.json).toMatchObject({ error: "no_shift" });
       expect(noShift.json.message).toContain("Open your shift first");
+      // Only cash needs a drawer: a card payment with no shift open is taken, into no shift, at its visit's branch.
+      const todayAtDokki = await db.appointment.create({ data: { tenantId: a, clinicId: branch2, patientId: patient, startsAt: new Date(Date.now() - 3_600_000), endsAt: new Date(Date.now() - 1_800_000), status: "COMPLETED" } });
+      const card = await pay({ amount: 450, method: "CARD", reference: "POS-0", appointmentId: todayAtDokki.id }, nurseCookie);
+      expect(card.res.status).toBe(201);
+      expect(await db.payment.findUniqueOrThrow({ where: { id: card.json.payment.id } })).toMatchObject({ clinicId: branch2, shiftId: null, method: "CARD" });
 
       const late = await pay({ amount: 250, paidAt: onDay(2).toISOString() }, nurseCookie);
       expect(late.res.status).toBe(201);

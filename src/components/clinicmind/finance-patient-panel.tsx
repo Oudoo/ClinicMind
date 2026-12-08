@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SignedMark } from "@/components/clinicmind/signed-mark";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Plus, Receipt } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Plus, Receipt, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
@@ -88,7 +88,13 @@ export function FinancePatientPanel({
 }) {
   const router = useRouter();
   const { toast } = useToast();
-  const [dialog, setDialog] = useState<null | { kind: "procedure" } | { kind: "payment"; procedureId?: string; amount?: number }>(null);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  // "Take N EGP" elsewhere (the schedule, the header) lands here with `?pay=1`: the payment opens straight away.
+  const payAsked = canPay && searchParams.get("pay") ? true : false;
+  const [dialog, setDialog] = useState<null | { kind: "procedure" } | { kind: "refund" } | { kind: "payment"; procedureId?: string; amount?: number }>(() =>
+    payAsked ? { kind: "payment", amount: payOwing(account, procedures) } : null,
+  );
   const [allProcedures, setAllProcedures] = useState(false);
   const [allPayments, setAllPayments] = useState(false);
 
@@ -98,6 +104,19 @@ export function FinancePatientPanel({
   // sessions of courses under way charged so far.
   const billed = account ? account.billed : signed.reduce((s, p) => s + p.price - p.discount, 0) + started.reduce((s, p) => s + p.charged, 0);
   const owing = account ? account.balance : [...signed, ...started].reduce((s, p) => s + Math.max(0, p.balance), 0);
+
+  // Then bring the card into view and drop the flag, so a later "Take" opens it again.
+  useEffect(() => {
+    if (!payAsked) return;
+    // Arriving from a link on this same page keeps the card mounted: open the payment here too.
+    window.setTimeout(() => setDialog((d) => d ?? { kind: "payment", amount: payOwing(account, procedures) }), 0);
+    document.getElementById("money")?.scrollIntoView({ block: "start" });
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete("pay");
+    router.replace(rest.size ? `${pathname}?${rest}` : pathname, { scroll: false });
+    // Once per landing: the flag is gone after this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payAsked]);
   const paid = account ? account.received : payments ? payments.reduce((s, p) => s + signedAmount(p), 0) : null;
   const date = (iso: string) => formatDateInTz(new Date(iso), timezone);
   const choices: ProcedureChoice[] = procedures
@@ -117,12 +136,17 @@ export function FinancePatientPanel({
   const shownPayments = payments ? (allPayments ? payments : payments.slice(0, SHOWN)) : [];
 
   return (
-    <Card className="space-y-4">
+    <Card id="money" className="scroll-mt-20 space-y-4">
       <SectionTitle
         title="Procedures & payments"
         description="What was done, what it cost and what is still owed."
         action={
-          owing > 0 ? (
+          owing > 0 && canPay ? (
+            <Button size="sm" onClick={() => setDialog({ kind: "payment", amount: owing })}>
+              <Receipt className="h-4 w-4" aria-hidden="true" />
+              Take {formatNumber(owing)} EGP
+            </Button>
+          ) : owing > 0 ? (
             <Badge tone="warning">owes {formatNumber(owing)} EGP</Badge>
           ) : owing < 0 ? (
             <Badge tone="accent">in credit {formatNumber(-owing)} EGP</Badge>
@@ -161,9 +185,15 @@ export function FinancePatientPanel({
             </Button>
           ) : null}
           {canPay ? (
-            <Button size="sm" onClick={() => setDialog({ kind: "payment" })}>
+            <Button size="sm" variant={owing > 0 ? "outline" : "primary"} onClick={() => setDialog({ kind: "payment" })}>
               <Receipt className="h-4 w-4" aria-hidden="true" />
-              Record a payment
+              {owing > 0 ? "Take another amount" : "Take a payment"}
+            </Button>
+          ) : null}
+          {canVoid && (owing < 0 || (credit ?? 0) > 0) ? (
+            <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "refund" })}>
+              <Undo2 className="h-4 w-4" aria-hidden="true" />
+              Give a refund
             </Button>
           ) : null}
           {canPay && billable && billable.count > 0 ? <CreateInvoiceButton patientId={patient.id} count={billable.count} total={billable.total} /> : null}
@@ -373,11 +403,26 @@ export function FinancePatientPanel({
           patient={patient}
           procedures={choices}
           defaults={{ procedureId: dialog.procedureId, amount: dialog.amount }}
-          canRefund={canVoid}
           onOpenChange={(v) => (!v ? setDialog(null) : undefined)}
           onDone={() => done("Payment recorded")}
         />
       ) : null}
+      {dialog?.kind === "refund" ? (
+        <RecordPaymentDialog
+          timezone={timezone}
+          patient={patient}
+          procedures={choices}
+          defaults={{ kind: "REFUND" }}
+          onOpenChange={(v) => (!v ? setDialog(null) : undefined)}
+          onDone={() => done("Refund recorded")}
+        />
+      ) : null}
     </Card>
   );
+}
+
+/** What the patient owes, as the card works it out, for a payment opened from elsewhere (undefined when nothing is owed). */
+function payOwing(account: { balance: number } | null, procedures: ProcedureItem[]): number | undefined {
+  const owing = account ? account.balance : procedures.filter((p) => p.status === "SIGNED" || p.status === "STARTED").reduce((s, p) => s + Math.max(0, p.balance), 0);
+  return owing > 0 ? owing : undefined;
 }

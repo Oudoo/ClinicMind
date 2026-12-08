@@ -161,7 +161,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                     Archived
                   </Badge>
                 ) : null}
-                <BalanceChip balance={balance} />
+                <BalanceChip balance={balance} payPatientId={can(ctx.role, "payments:write") && !archived ? patient.id : undefined} />
               </div>
               <p className="text-sm text-muted-foreground">{who}</p>
               <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm tabular-nums">

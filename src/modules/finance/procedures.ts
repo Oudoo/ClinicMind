@@ -347,8 +347,8 @@ export async function createProcedure(tenantId: string, rawInput: unknown, actor
     let deposit: { id: string; amount: number } | null = null;
     if (input.deposit) {
       const paidAt = input.deposit.paidAt ?? new Date();
-      // Into the cashier's open shift, like any money taken today (see cash.ts).
-      const { shiftId, clinicId } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, { appointmentId: input.appointmentId, procedureId: procedure.id }));
+      // Into the cashier's open shift, like any money taken today; cash needs one (see cash.ts).
+      const { shiftId, clinicId } = await cashFor(tx, tenantId, actor.id, paidAt, () => visitClinic(tx, tenantId, { appointmentId: input.appointmentId, procedureId: procedure.id }), input.deposit.method);
       const receipt = clinicId ? await takeNumber(tx, tenantId, clinicId, "RECEIPT") : null;
       const payment = await tx.payment.create({
         data: {

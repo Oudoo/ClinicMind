@@ -63,9 +63,10 @@ const STATUS_RANK: Record<ConsultationStatus, number> = {
   DISCARDED: 3,
 };
 
-export type ListFilter = "ALL" | "PENDING_REVIEW" | "SIGNED" | "DISCARDED";
+export type ListFilter = "MINE" | "ALL" | "PENDING_REVIEW" | "SIGNED" | "DISCARDED";
 
 const FILTERS: { value: ListFilter; label: string }[] = [
+  { value: "MINE", label: "My consultations" },
   { value: "ALL", label: "All consultations" },
   { value: "PENDING_REVIEW", label: "Pending review" },
   { value: "SIGNED", label: "Signed" },
@@ -88,6 +89,8 @@ function countLine(filter: ListFilter, total: number, pending: number): string {
       return `${formatNumber(total)} signed`;
     case "DISCARDED":
       return `${formatNumber(total)} discarded`;
+    case "MINE":
+      return `${formatNumber(total)} of yours, drafts to sign first`;
     default:
       return `${drafts(pending)} · ${formatNumber(total)} in all`;
   }

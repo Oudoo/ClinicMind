@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileUp, Plus, Receipt } from "lucide-react";
+import { FileUp, Plus, Receipt, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import type { PatientOption } from "@/components/clinicmind/appointment-patient-picker";
@@ -11,7 +11,7 @@ import { RecordProcedureDialog } from "./procedure-record-dialog";
 import { ImportPosDialog } from "./payment-import-dialog";
 import type { DoctorOption, PriceOption, ProcedureChoice, TreatmentOption } from "./finance-shared";
 
-type Open = null | "payment" | "procedure" | "import";
+type Open = null | "payment" | "refund" | "procedure" | "import";
 
 /**
  * The finance dashboard's actions: record a payment, record a procedure and
@@ -70,7 +70,14 @@ export function FinanceActions({
           Import POS CSV
         </Button>
       ) : null}
-      {open === "payment" ? <RecordPaymentDialog timezone={timezone} canRefund={canRefund} onOpenChange={close} onDone={() => done("Payment recorded")} /> : null}
+      {canRefund ? (
+        <Button size="sm" variant="outline" onClick={() => setOpen("refund")}>
+          <Undo2 className="h-4 w-4" aria-hidden="true" />
+          Give a refund
+        </Button>
+      ) : null}
+      {open === "payment" ? <RecordPaymentDialog timezone={timezone} onOpenChange={close} onDone={() => done("Payment recorded")} /> : null}
+      {open === "refund" ? <RecordPaymentDialog timezone={timezone} defaults={{ kind: "REFUND" }} onOpenChange={close} onDone={() => done("Refund recorded")} /> : null}
       {open === "procedure" ? (
         <RecordProcedureDialog timezone={timezone} treatments={treatments} priceItems={priceItems} doctors={doctors} canDeposit={canPay} discountLimit={discountLimit} onOpenChange={close} onDone={() => done("Procedure recorded", "Planned until a clinician signs it.")} />
       ) : null}
