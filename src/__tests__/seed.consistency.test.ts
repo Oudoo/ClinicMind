@@ -759,6 +759,53 @@ describe("the seeded demo database (when DATABASE_URL points at one)", () => {
     expect(await db.timelineEvent.count({ where: { tenantId, kind: "LAB" } })).toBeGreaterThanOrEqual(orders.length);
   });
 
+  it("keeps a stock room that adds up: every item is the sum of its movements, never below nothing, with some low, one out and one over its limit", async (ctx) => {
+    if (!demo) return ctx.skip();
+    const tenantId = demo.id;
+    const items = await db.stockItem.findMany({
+      where: { tenantId },
+      select: { name: true, quantity: true, value: true, minLevel: true, maxLevel: true, archivedAt: true, movements: { orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }, { id: "asc" }], select: { kind: true, quantity: true, unitCost: true, valueChange: true, quantityAfter: true, valueAfter: true, note: true, occurredAt: true } } },
+    });
+    expect(items.length).toBeGreaterThanOrEqual(18);
+    const wrong: string[] = [];
+    const now = Date.now();
+    for (const i of items) {
+      let quantity = 0;
+      let value = 0;
+      for (const m of i.movements) {
+        // Each movement at the weighted average of what it found: a receipt at its cost, the rest at their share of the value.
+        const expected = m.kind === "RECEIVED" ? m.quantity * (m.unitCost ?? 0) : m.quantity < 0 ? -(m.quantity === -quantity ? value : Math.round((value * -m.quantity) / quantity)) : m.valueChange;
+        if (m.valueChange !== expected) wrong.push(`${i.name}: ${m.kind} of ${m.quantity} moved ${m.valueChange} EGP, not ${expected}`);
+        quantity += m.quantity;
+        value += m.valueChange;
+        if (quantity < 0 || value < 0) wrong.push(`${i.name}: ${quantity} on hand worth ${value} after a movement`);
+        if (m.quantityAfter !== quantity || m.valueAfter !== value) wrong.push(`${i.name}: a movement left ${m.quantityAfter} worth ${m.valueAfter}, the sum says ${quantity} worth ${value}`);
+        if ((m.kind === "ADJUSTED" || m.kind === "WASTED") && !m.note) wrong.push(`${i.name}: ${m.kind} with no reason`);
+        if (m.occurredAt.getTime() > now) wrong.push(`${i.name}: a movement still to come`);
+      }
+      if (i.quantity !== quantity || i.value !== value) wrong.push(`${i.name}: ${i.quantity} worth ${i.value} on the item, ${quantity} worth ${value} by its movements`);
+      if (i.quantity === 0 && i.value !== 0) wrong.push(`${i.name}: nothing on hand worth ${i.value}`);
+      if (i.maxLevel !== null && i.maxLevel <= i.minLevel) wrong.push(`${i.name}: limit ${i.maxLevel} not above the alarm level ${i.minLevel}`);
+      if (!i.movements.some((m) => m.kind === "RECEIVED")) wrong.push(`${i.name}: never received`);
+    }
+    expect(wrong).toEqual([]);
+    const kept = items.filter((i) => !i.archivedAt);
+    const out = kept.filter((i) => i.quantity === 0);
+    const low = kept.filter((i) => i.quantity > 0 && i.quantity <= i.minLevel);
+    const over = kept.filter((i) => i.maxLevel !== null && i.quantity > i.maxLevel);
+    expect(out).toHaveLength(1);
+    expect(low.length).toBeGreaterThanOrEqual(3);
+    expect(low.length).toBeLessThanOrEqual(4);
+    expect(over).toHaveLength(1);
+    // Most of the room is fine, and the ones that crossed their alarm level today were told to those who keep the stock.
+    expect(kept.length - out.length - low.length - over.length).toBeGreaterThan(10);
+    expect(await db.notification.count({ where: { tenantId, kind: "STOCK_LOW", level: "CRITICAL" } })).toBeGreaterThan(0);
+    expect(await db.notification.count({ where: { tenantId, kind: "STOCK_LOW", level: "WARNING" } })).toBeGreaterThan(0);
+    // The stock value on the books is what the movements add up to.
+    const moved = await db.stockMovement.aggregate({ where: { tenantId }, _sum: { valueChange: true } });
+    expect(moved._sum.valueChange).toBe(items.reduce((s, i) => s + i.value, 0));
+  });
+
   it("claims from insurers and a company: each its member's covered work, sent once a month in order, answered within the claim; the patient paid at most their share", async (ctx) => {
     if (!demo) return ctx.skip();
     const tenantId = demo.id;

@@ -63,9 +63,11 @@ describe("notifications · pure helpers", () => {
   });
 
   it("attention scopes follow the role", () => {
-    expect(attentionKeysFor("CLINIC_OWNER")).toEqual(["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "intake", "unread"]);
-    expect(attentionKeysFor("DOCTOR")).toEqual(["escalations", "reviewPending", "unread"]);
-    expect(attentionKeysFor("RECEPTIONIST")).toEqual(["late", "staleShift", "followUps", "noShows", "intake", "unread"]);
+    expect(attentionKeysFor("CLINIC_OWNER")).toEqual(["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "lowStock", "intake", "unread"]);
+    expect(attentionKeysFor("DOCTOR")).toEqual(["escalations", "reviewPending", "lowStock", "unread"]);
+    expect(attentionKeysFor("NURSE")).toEqual(["late", "staleShift", "escalations", "followUps", "lowStock", "intake", "unread"]);
+    expect(attentionKeysFor("RECEPTIONIST")).toEqual(["late", "staleShift", "followUps", "noShows", "lowStock", "intake", "unread"]);
+    // Low stock is only for those who may open the inventory.
     expect(attentionKeysFor("ASSISTANT")).toEqual(["unread"]);
     expect(attentionIsPersonal("DOCTOR")).toBe(true);
     expect(attentionIsPersonal("CLINIC_OWNER")).toBe(false);

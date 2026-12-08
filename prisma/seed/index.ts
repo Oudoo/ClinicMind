@@ -21,6 +21,7 @@ import { seedQuotes } from "./quotes";
 import { seedInstalmentReminders, seedInstalments } from "./instalments";
 import { seedDoctorPay } from "./doctor-pay";
 import { seedExpenses } from "./expenses";
+import { seedInventory } from "./inventory";
 import { seedLab } from "./lab";
 import { seedClaims, seedInsuranceCover } from "./insurance";
 
@@ -92,6 +93,8 @@ export async function seedRound2(ctx: SeedContext): Promise<void> {
     ["instalment plans", seedInstalments],
     // The desk's cash paid out for expenses goes into the drawer's shifts too.
     ["expenses and suppliers", seedExpenses],
+    // The stock room buys from the suppliers the expenses step made.
+    ["inventory", seedInventory],
     // The labs' bills are expenses, and costs on the procedures for doctor pay.
     ["lab work", seedLab],
     // The claims made with the invoices go to the payers, and their answers come back.

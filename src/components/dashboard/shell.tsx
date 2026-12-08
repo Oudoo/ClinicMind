@@ -33,6 +33,7 @@ import {
   CalendarClock,
   HandCoins,
   Receipt,
+  Boxes,
   FlaskConical,
   ShieldCheck,
 } from "lucide-react";
@@ -104,6 +105,7 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
       { href: "/dashboard/finance/insurance", label: "Insurance", icon: ShieldCheck, permission: "insurance:read" },
       { href: "/dashboard/finance", label: "Finance", icon: Banknote, permission: "finance:read" },
       { href: "/dashboard/finance/expenses", label: "Expenses", icon: Receipt, permission: "expenses:read", also: ["/dashboard/finance/suppliers"] },
+      { href: "/dashboard/finance/inventory", label: "Inventory", icon: Boxes, permission: "inventory:read" },
       { href: "/dashboard/finance/doctor-pay", label: "Doctor pay", icon: HandCoins, permission: "finance:read" },
       { href: "/dashboard/finance/doctor-pay/me", label: "My pay", icon: HandCoins, roles: ["DOCTOR", "NURSE"] },
       { href: "/dashboard/finance/reports", label: "Finance reports", icon: FileSpreadsheet, permission: "finance:read" },

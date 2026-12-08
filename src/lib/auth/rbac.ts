@@ -53,7 +53,9 @@ export type Permission =
   | "lab:write" // send a lab order, record its result, cancel it
   | "insurance:read" // payers, patients' covers, approvals, claims and what each payer owes
   | "insurance:write" // add or end a patient's cover, ask for and record an approval, send claims in a batch
-  | "insurance:manage"; // payers and their contracts, the payers' answers and money, writing off what they refuse
+  | "insurance:manage" // payers and their contracts, the payers' answers and money, writing off what they refuse
+  | "inventory:read" // the supplies each branch keeps: what is on hand, what is low, what it cost
+  | "inventory:write"; // add an item, receive and use stock, correct a count, write stock off
 
 const ALL: Permission[] = [
   "platform:manage",
@@ -97,6 +99,8 @@ const ALL: Permission[] = [
   "insurance:read",
   "insurance:write",
   "insurance:manage",
+  "inventory:read",
+  "inventory:write",
 ];
 
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
@@ -145,6 +149,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "insurance:read",
     "insurance:write",
     "insurance:manage",
+    "inventory:read",
+    "inventory:write",
   ],
   DOCTOR: [
     "patients:read",
@@ -170,6 +176,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "quotes:write",
     "lab:read",
     "lab:write",
+    "inventory:read", // sees what is left before a session; the nurses and the desk keep the stock
   ],
   NURSE: [
     "patients:read",
@@ -194,6 +201,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "lab:write",
     "insurance:read",
     "insurance:write",
+    "inventory:read",
+    "inventory:write",
   ],
   RECEPTIONIST: [
     "patients:read",
@@ -216,6 +225,8 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "lab:write",
     "insurance:read",
     "insurance:write",
+    "inventory:read",
+    "inventory:write",
   ],
   ASSISTANT: ["patients:read", "appointments:read", "conversations:read", "leads:read", "recalls:read"],
 };

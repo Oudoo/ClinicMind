@@ -30,6 +30,7 @@ export const NOTIFICATION_KINDS = [
   "INSTALMENT_OVERDUE",
   "LAB_ORDER_LATE",
   "LAB_RESULT_IN",
+  "STOCK_LOW",
   "SYSTEM",
 ] as const satisfies readonly NotificationKind[];
 
@@ -57,6 +58,7 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   INSTALMENT_OVERDUE: "Instalment overdue",
   LAB_ORDER_LATE: "Lab result late",
   LAB_RESULT_IN: "Lab result in",
+  STOCK_LOW: "Stock low",
   SYSTEM: "System",
 };
 
@@ -83,6 +85,7 @@ export const KIND_HINTS: Record<NotificationKind, string> = {
   INSTALMENT_OVERDUE: "An instalment of a payment plan was not paid by its day.",
   LAB_ORDER_LATE: "A lab's result did not come back by its day: chase the lab.",
   LAB_RESULT_IN: "The result of a lab order you asked for came back.",
+  STOCK_LOW: "A supply went down to its alarm level, or ran out: time to reorder.",
   SYSTEM: "Account, digest and test notifications.",
 };
 

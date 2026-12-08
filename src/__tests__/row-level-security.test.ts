@@ -116,6 +116,37 @@ describe.runIf(dbTestsEnabled)("row-level security", () => {
     expect(await withoutScope(unbound)).toEqual([]);
   });
 
+  it("every table that carries a clinic has the isolation policy switched on", async () => {
+    // From the catalogue, so a table added without its policy fails here by name.
+    const tables = await systemDb.$queryRaw<{ name: string; secured: boolean; policy: boolean }[]>`
+      SELECT c.relname AS name,
+             c.relrowsecurity AS secured,
+             EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname AND p.policyname = 'tenant_isolation') AS policy
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenantId' AND NOT a.attisdropped
+      WHERE n.nspname = 'public' AND c.relkind = 'r'
+      ORDER BY c.relname`;
+    expect(tables.length).toBeGreaterThan(50);
+    expect(tables.filter((t) => !t.secured || !t.policy).map((t) => t.name)).toEqual([]);
+    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(["stock_items", "stock_movements"]));
+  });
+
+  it("a clinic's stock is its own: items and movements are not seen or moved from another clinic", async (ctx) => {
+    needsEnforcement(ctx);
+    const branch = (await systemDb.clinic.findFirstOrThrow({ where: { tenantId: a }, select: { id: true } })).id;
+    const item = await systemDb.stockItem.create({ data: { tenantId: a, clinicId: branch, name: "Gauze of A", unit: "pack" } });
+    const received = await systemDb.stockMovement.create({ data: { tenantId: a, itemId: item.id, kind: "RECEIVED", quantity: 5, unitCost: 10, valueChange: 50, occurredAt: new Date() } });
+    expect(await withTenant(a, () => db.stockItem.count({ where: { id: item.id } }))).toBe(1);
+    expect(await withTenant(b, () => db.stockItem.count({ where: { id: item.id } }))).toBe(0);
+    expect(await withTenant(b, () => db.stockMovement.count({ where: { id: received.id } }))).toBe(0);
+    expect(await withoutScope(() => db.stockMovement.count({ where: { id: received.id } }))).toBe(0);
+    // Another clinic can neither use it nor plant a movement of its own on it.
+    await expect(withTenant(b, () => db.stockMovement.create({ data: { tenantId: b, itemId: item.id, kind: "USED", quantity: -5, valueChange: -50, occurredAt: new Date() } }))).rejects.toThrow();
+    await expect(withTenant(b, () => db.stockMovement.create({ data: { tenantId: a, itemId: item.id, kind: "USED", quantity: -5, valueChange: -50, occurredAt: new Date() } }))).rejects.toThrow();
+    expect(await systemDb.stockItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ quantity: 5, value: 50 });
+  });
+
   it("sessions and one-time tokens are out of the application role's reach", async (ctx) => {
     needsEnforcement(ctx);
     await expect(withTenant(a, () => db.session.count())).rejects.toThrow();

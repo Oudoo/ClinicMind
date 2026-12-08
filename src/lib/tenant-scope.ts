@@ -45,7 +45,8 @@ export type TenantScopedEntity =
   | "claim"
   | "claim_line"
   | "claim_batch"
-  | "payer_payment";
+  | "payer_payment"
+  | "stock_item";
 
 /**
  * Thrown when a referenced row does not belong to the acting tenant (or does

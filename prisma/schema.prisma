@@ -230,6 +230,8 @@ model Tenant {
   claimBatches            ClaimBatch[]
   payerPayments           PayerPayment[]
   claimAnswers            ClaimAnswer[]
+  stockItems              StockItem[]
+  stockMovements          StockMovement[]
 
   @@index([status])
   @@map("tenants")
@@ -290,6 +292,7 @@ model Clinic {
   labOrders         LabOrder[]
   claims            Claim[]
   claimBatches      ClaimBatch[]
+  stockItems        StockItem[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -1025,6 +1028,7 @@ enum NotificationKind {
   INSTALMENT_OVERDUE
   LAB_ORDER_LATE
   LAB_RESULT_IN
+  STOCK_LOW
   SYSTEM
 }
 
@@ -2679,9 +2683,10 @@ model Supplier {
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
-  expenses  Expense[]
-  recurring RecurringExpense[]
-  labOrders LabOrder[]
+  expenses   Expense[]
+  recurring  RecurringExpense[]
+  labOrders  LabOrder[]
+  stockItems StockItem[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -3246,6 +3251,96 @@ model ClaimAnswer {
   @@index([tenantId, claimLineId])
   @@index([payerPaymentId])
   @@map("claim_answers")
+}
+
+// ── Inventory ────────────────────────────────────────────────────────────────
+
+/// What a supply is, for the lists and the totals: a fixed list, as expenses have theirs.
+enum StockCategory {
+  CONSUMABLES
+  MEDICINES
+  INJECTABLES
+  KITS
+  DEVICE
+  SKINCARE
+  CLEANING
+  OFFICE
+  OTHER
+}
+
+/// How stock moves: received from a supplier, used, corrected after a count (up or down), or written off (expired, broken).
+enum StockMovementKind {
+  RECEIVED
+  USED
+  ADJUSTED
+  WASTED
+}
+
+/// A supply a branch keeps: what is on hand and what it cost. `quantity` and `value` are the sum of its movements and
+/// change only through them (the database applies each movement and refuses any other change). At or below `minLevel`
+/// it is low (the alarm); `maxLevel` is the most the clinic wants to hold (a receipt past it asks first).
+model StockItem {
+  id          String        @id @default(cuid())
+  tenantId    String
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clinicId    String
+  clinic      Clinic        @relation(fields: [clinicId], references: [id], onDelete: NoAction)
+  name        String
+  /// The clinic's or the supplier's code for it.
+  sku         String?
+  category    StockCategory @default(CONSUMABLES)
+  /// What one of it is: box, vial, piece.
+  unit        String
+  /// On hand, in units.
+  quantity    Int           @default(0)
+  /// What is on hand cost, whole EGP (weighted average).
+  value       Int           @default(0)
+  minLevel    Int           @default(0)
+  maxLevel    Int?
+  supplierId  String?
+  supplier    Supplier?     @relation(fields: [supplierId], references: [id], onDelete: NoAction)
+  /// No longer kept: stays with its history, takes no movement.
+  archivedAt  DateTime?
+  createdById String?
+  createdAt   DateTime      @default(now())
+  updatedById String?
+  updatedAt   DateTime      @updatedAt
+
+  movements StockMovement[]
+
+  @@unique([tenantId, clinicId, name])
+  @@index([tenantId, clinicId])
+  @@map("stock_items")
+}
+
+/// One movement of a supply. Never changed or deleted: a mistake is corrected by another movement.
+model StockMovement {
+  id            String            @id @default(cuid())
+  tenantId      String
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  itemId        String
+  item          StockItem         @relation(fields: [itemId], references: [id], onDelete: NoAction)
+  kind          StockMovementKind
+  /// Units in (more than zero) or out (less than zero).
+  quantity      Int
+  /// A receipt: what one unit cost, whole EGP.
+  unitCost      Int?
+  /// What the movement did to the item's value, whole EGP (signed).
+  valueChange   Int
+  /// The item after it, set by the database.
+  quantityAfter Int               @default(0)
+  valueAfter    Int               @default(0)
+  /// A receipt that took the item past its limit, confirmed by the person.
+  overLimit     Boolean           @default(false)
+  /// Why: required for a count correction and a write-off.
+  note          String?
+  occurredAt    DateTime
+  createdById   String?
+  createdAt     DateTime          @default(now())
+
+  @@index([tenantId, itemId, occurredAt])
+  @@index([tenantId, occurredAt])
+  @@map("stock_movements")
 }
 
 /// When each background job last ran, for every server process at once: a process runs a job only

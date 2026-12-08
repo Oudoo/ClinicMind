@@ -15,6 +15,9 @@ import { POST as extract } from "@/app/api/consultations/extract/route";
 import { POST as sign } from "@/app/api/consultations/[id]/sign/route";
 import { GET as listUsers, POST as inviteMember } from "@/app/api/users/route";
 import { POST as resendInvite } from "@/app/api/users/[id]/invite/route";
+import { GET as listStock, POST as createStockItem } from "@/app/api/inventory/items/route";
+import { GET as readStockItem, PATCH as editStockItem } from "@/app/api/inventory/items/[id]/route";
+import { GET as listStockMovements, POST as moveStock } from "@/app/api/inventory/items/[id]/movements/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import {
   createTenant,
@@ -27,7 +30,7 @@ import {
 
 type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
 
-const PROTECTED: { name: string; handler: Handler; method: "GET" | "POST" }[] = [
+const PROTECTED: { name: string; handler: Handler; method: "GET" | "POST" | "PATCH" }[] = [
   { name: "GET /api/me", handler: me, method: "GET" },
   { name: "GET /api/patients", handler: listPatients, method: "GET" },
   { name: "POST /api/patients", handler: createPatient, method: "POST" },
@@ -41,6 +44,12 @@ const PROTECTED: { name: string; handler: Handler; method: "GET" | "POST" }[] = 
   { name: "GET /api/users", handler: listUsers, method: "GET" },
   { name: "POST /api/users", handler: inviteMember, method: "POST" },
   { name: "POST /api/users/[id]/invite", handler: resendInvite, method: "POST" },
+  { name: "GET /api/inventory/items", handler: listStock, method: "GET" },
+  { name: "POST /api/inventory/items", handler: createStockItem, method: "POST" },
+  { name: "GET /api/inventory/items/[id]", handler: readStockItem, method: "GET" },
+  { name: "PATCH /api/inventory/items/[id]", handler: editStockItem, method: "PATCH" },
+  { name: "GET /api/inventory/items/[id]/movements", handler: listStockMovements, method: "GET" },
+  { name: "POST /api/inventory/items/[id]/movements", handler: moveStock, method: "POST" },
 ];
 
 describe.skipIf(!dbTestsEnabled)("authorization", () => {

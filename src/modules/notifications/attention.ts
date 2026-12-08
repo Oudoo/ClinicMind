@@ -1,7 +1,9 @@
 import type { Prisma, UserRole } from "@prisma/client";
 import { db, notDeleted } from "@/lib/db";
+import { can } from "@/lib/auth/rbac";
 import { dateKeyInTz, endOfDayInTz, formatDateInTz, formatDateTimeInTz, formatTimeInTz, isSameDayInTz, startOfDayInTz } from "@/lib/time";
 import { getTenantTimezone } from "@/modules/appointments/service";
+import { lowStockCounts } from "@/modules/inventory/service";
 
 /**
  * "Needs attention now": the handful of counts a person should act on before
@@ -9,7 +11,7 @@ import { getTenantTimezone } from "@/modules/appointments/service";
  * by GET /api/notifications/attention. Role-aware: an owner sees the clinic,
  * a doctor their own escalations and drafts, the desk the queue it works.
  */
-export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "intake" | "unread";
+export type AttentionKey = "late" | "staleShift" | "escalations" | "followUps" | "reviewPending" | "noShows" | "intake" | "lowStock" | "unread";
 export type AttentionTone = "default" | "warning" | "danger";
 
 export interface AttentionItem {
@@ -35,22 +37,22 @@ export interface AttentionSummary {
 
 export const REVIEW_PENDING_AFTER_HOURS = 24;
 
-const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "intake", "unread"];
+const ALL_KEYS: readonly AttentionKey[] = ["late", "staleShift", "escalations", "followUps", "reviewPending", "noShows", "lowStock", "intake", "unread"];
 
 const SCOPES: Record<UserRole, readonly AttentionKey[]> = {
   SUPER_ADMIN: ALL_KEYS,
   CLINIC_OWNER: ALL_KEYS,
   // Clinicians: what blocks their own patients and their own signatures.
-  DOCTOR: ["escalations", "reviewPending", "unread"],
-  NURSE: ["late", "staleShift", "escalations", "followUps", "intake", "unread"],
-  // The desk: who is late, its own drawer, then the follow-up queue, no-shows and onboarding forms.
-  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "intake", "unread"],
+  DOCTOR: ["escalations", "reviewPending", "lowStock", "unread"],
+  NURSE: ["late", "staleShift", "escalations", "followUps", "lowStock", "intake", "unread"],
+  // The desk: who is late, its own drawer, then the follow-up queue, no-shows, supplies running low and onboarding forms.
+  RECEPTIONIST: ["late", "staleShift", "followUps", "noShows", "lowStock", "intake", "unread"],
   ASSISTANT: ["unread"],
 };
 
-/** Which lines a role sees, in display order. */
+/** Which lines a role sees, in display order. Stock is only for those who may open the inventory. */
 export function attentionKeysFor(role: UserRole): readonly AttentionKey[] {
-  return SCOPES[role] ?? ["unread"];
+  return (SCOPES[role] ?? ["unread"]).filter((key) => key !== "lowStock" || can(role, "inventory:read"));
 }
 
 /** Roles whose escalation and draft counts are limited to rows assigned to them. */
@@ -91,10 +93,11 @@ export async function getAttentionSummary(
   // Booked today, the start passed a minute ago or more, not arrived: the same "late" as the schedule.
   const lateWhere: Prisma.AppointmentWhereInput = { tenantId, ...notDeleted, status: { in: ["SCHEDULED", "CONFIRMED"] }, startsAt: { gte: dayStart, lte: new Date(now.getTime() - 60_000) } };
 
-  const [late, staleShift] = await Promise.all([
+  const [late, staleShift, stock] = await Promise.all([
     want("late") ? db.appointment.findMany({ where: lateWhere, orderBy: { startsAt: "asc" }, take: 20, select: { startsAt: true, patient: { select: { fullName: true } } } }) : [],
     // The person's own drawer left open from an earlier day: no cash is taken until it is closed.
     want("staleShift") && userId ? db.cashShift.findFirst({ where: { tenantId, userId, status: "OPEN", openedAt: { lt: dayStart } }, select: { openedAt: true } }) : null,
+    want("lowStock") ? lowStockCounts(tenantId) : null,
   ]);
 
   const [escalations, unacknowledged, oldestEscalation, followUps, oldestFollowUp, reviewPending, noShows, intake, unread, critical] =
@@ -205,6 +208,18 @@ export async function getAttentionSummary(
           detail: "forms to accept into the registry or reject",
           href: "/dashboard/patients/intake",
           tone: "default",
+        });
+        break;
+      }
+      case "lowStock": {
+        if (!stock?.low) break;
+        items.push({
+          key,
+          count: stock.low,
+          label: plural(stock.low, "item low on stock", "items low on stock"),
+          detail: stock.out ? `${stock.out === stock.low ? (stock.out === 1 ? "it has" : "all have") : `${stock.out} of them ${stock.out === 1 ? "has" : "have"}`} run out: time to reorder` : "at or below their alarm level: time to reorder",
+          href: "/dashboard/finance/inventory?filter=low",
+          tone: stock.out ? "danger" : "warning",
         });
         break;
       }

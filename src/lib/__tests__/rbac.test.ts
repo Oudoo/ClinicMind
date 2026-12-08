@@ -37,6 +37,19 @@ describe("RBAC", () => {
     expect(can("ASSISTANT", "patients:write")).toBe(false);
   });
 
+  it("the stock is kept by the owner, the nurses and the desk; a doctor reads it; an assistant has no part in it", () => {
+    for (const role of ["SUPER_ADMIN", "CLINIC_OWNER", "NURSE", "RECEPTIONIST"] as const) {
+      expect(can(role, "inventory:read"), role).toBe(true);
+      expect(can(role, "inventory:write"), role).toBe(true);
+    }
+    expect(can("DOCTOR", "inventory:read")).toBe(true);
+    expect(can("DOCTOR", "inventory:write")).toBe(false);
+    expect(can("ASSISTANT", "inventory:read")).toBe(false);
+    expect(can("ASSISTANT", "inventory:write")).toBe(false);
+    // Whoever may change the stock may see it.
+    for (const role of ALL_ROLES) if (can(role, "inventory:write")) expect(can(role, "inventory:read"), role).toBe(true);
+  });
+
   describe("platform vs tenant management", () => {
     it("platform:manage is held by SUPER_ADMIN only", () => {
       for (const role of ALL_ROLES) {
