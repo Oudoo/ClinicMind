@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import type { UserRole } from "@prisma/client";
 import {
@@ -213,12 +213,22 @@ export function DashboardShell({
   const title = current?.label ?? PAGE_TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Overview";
   const [open, setOpen] = useState(false);
 
-  const stored = useSyncExternalStore(subscribeGroups, readGroups, () => "");
-  const choices = useMemo(() => parseGroups(stored), [stored]);
+  // The groups someone opened or closed, kept in the browser. Read after the page is on screen,
+  // never during hydration: the server does not know them, and a click on a group while the
+  // page's scripts are still taking over (a quick hand after signing in) would otherwise change
+  // what React is checking against the server's HTML and make it throw the page away (#418).
+  const [choices, setChoices] = useState<Partial<Record<GroupKey, boolean>>>({});
+  useEffect(() => {
+    const read = () => setChoices(parseGroups(readGroups()));
+    read();
+    return subscribeGroups(read);
+  }, []);
   const isOpen = (key: GroupKey, holdsCurrent: boolean) => choices[key] ?? (holdsCurrent || plan.open.includes(key));
   function toggleGroup(key: GroupKey, next: boolean) {
+    const value = { ...choices, [key]: next };
+    setChoices(value);
     try {
-      localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...choices, [key]: next }));
+      localStorage.setItem(GROUPS_KEY, JSON.stringify(value));
     } catch {
       // storage may be unavailable (private mode); the choice just won't persist
     }

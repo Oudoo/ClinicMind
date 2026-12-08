@@ -21,8 +21,11 @@ function tokens(html) {
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<template[\s\S]*?<\/template>/gi, "")
+    .replace(/<!doctype[^>]*>/gi, "")
     .split(/(?=<)/)
-    .map((t) => t.replace(/\s+/g, " ").trim())
+    .map((t) => t.replace(/\s+/g, " ").replace(/\s*\/>$/, ">").trim())
+    // Tag and attribute names as the browser serialises them (lower case), the text as it is.
+    .map((t) => (t.startsWith("<") ? t.replace(/^<\/?[^\s>]+|\s[^\s=>]+(?==)/g, (m) => m.toLowerCase()) : t))
     .filter(Boolean);
 }
 
