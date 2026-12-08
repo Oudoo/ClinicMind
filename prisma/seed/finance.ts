@@ -276,7 +276,8 @@ export async function seedFinance(ctx: SeedContext): Promise<void> {
     if (roll < owing) return paid; // nothing paid yet beyond the deposit
     const dayOf = o.endsAt.getTime() + r.between(5, 40) * MIN;
     if (roll < owing + partial) {
-      const part = Math.round((balance * r.between(40, 80)) / 100 / 100) * 100;
+      // Rounded to the hundred, and never more than is due (a covered patient's share can be under 100).
+      const part = Math.min(balance, Math.round((balance * r.between(40, 80)) / 100 / 100) * 100);
       if (part > 0) {
         const method = r.weighted(PAY_METHODS);
         addPayment({ patientId: p.id, kind: "PAYMENT", method, amount: part, paidAt: clamp(dayOf), procedureId: proc.id, reference: ref(method), note: "First instalment", towards: t.name });
