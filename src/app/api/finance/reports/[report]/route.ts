@@ -11,8 +11,9 @@ export const dynamic = "force-dynamic";
 /**
  * `GET /api/finance/reports/[report]?period=28d|…&from=&to=&clinicId=&status=&doctorId=&type=[&format=csv]`
  * — one of the owner's financial reports (`finance:read`): `day` (one day's close, `?date=YYYY-MM-DD`),
- * `income`, `production`, `branches`, `adjustments`, `balances`, `procedures` or `providers`. JSON, or CSV (audited as
- * `finance.report.export` with the period and the row count).
+ * `income`, `production`, `branches`, `adjustments`, `balances`, `procedures` or `providers`; the month-by-month ones
+ * (`?months=3|6|12`); or `balance`, what the clinic holds and owes on a day (`?date=YYYY-MM-DD`, today by default).
+ * JSON, or CSV (audited as `finance.report.export` with the period and the row count).
  */
 export async function GET(req: Request, { params }: { params: Promise<{ report: string }> }) {
   try {

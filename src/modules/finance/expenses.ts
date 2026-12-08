@@ -1004,6 +1004,28 @@ export async function expenseKpis(tenantId: string, opts: { role?: UserRole | nu
   return { timezone, today, month, spentThisMonth: byCategory.reduce((s, g) => s + g.amount, 0), toPay, overdue, paidThisMonth: paid._sum.amount ?? 0, byCategory };
 }
 
+/**
+ * What the clinic owed on its bills at the end of a day: the bills dated that
+ * day or before, less what had been paid on them by then (the balance sheet's
+ * "owed to suppliers"). For today and every branch it is the Expenses page's
+ * "to pay". A bill voided since is left out, as everywhere: a void takes back
+ * a bill that should not have been entered.
+ */
+export async function billsOwedOn(tenantId: string, day: string, opts: { before: Date; clinicId?: string | null; role?: UserRole | null }): Promise<{ amount: number; bills: number }> {
+  const open = await db.expense.findMany({
+    where: { tenantId, voidedAt: null, billedOn: { lte: asDate(day) }, ...(opts.clinicId ? { clinicId: opts.clinicId } : {}), ...visibleTo(opts.role) },
+    select: { amount: true, payments: { where: { voidedAt: null, paidAt: { lt: opts.before } }, select: { amount: true } } },
+  });
+  const owed = { amount: 0, bills: 0 };
+  for (const e of open) {
+    const left = e.amount - e.payments.reduce((s, p) => s + p.amount, 0);
+    if (left <= 0) continue;
+    owed.amount += left;
+    owed.bills += 1;
+  }
+  return owed;
+}
+
 // ── Recurring expenses ───────────────────────────────────────────────────────
 
 /** The day of a recurring expense's bill in a month (YYYY-MM-DD). */

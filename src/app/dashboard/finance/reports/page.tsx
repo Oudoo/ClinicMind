@@ -14,6 +14,7 @@ import {
   FINANCE_REPORT_LABELS,
   MONTH_WINDOWS,
   MONTHLY_REPORTS,
+  POSITION_REPORTS,
   adjustmentsReport,
   balancesReport,
   branchReport,
@@ -41,6 +42,7 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { PeriodPicker } from "@/components/clinicmind/report-period-picker";
 import { CsvLink, NotForRole } from "@/components/clinicmind/report-shared";
 import { DentaloreCompare } from "@/components/clinicmind/dentalore-compare";
+import { BalanceSheet } from "@/components/clinicmind/balance-sheet";
 import { Acceptance, Collection, InstalmentsDue, OwedByAge, ProfitAndLoss, Sources } from "@/components/clinicmind/monthly-reports";
 import { INSTALMENT_MONTHS_AHEAD } from "@/modules/finance/monthly-reports";
 import { Input } from "@/components/ui/input";
@@ -70,12 +72,14 @@ const DESCRIPTIONS: Record<FinanceReportKey, string> = {
   acceptance: "The treatment plans given each month and what became of them (accepted, declined, expired or still waiting), by count and by value, and by doctor.",
   instalments: "What instalment plans have falling due each month, paid and still owed, to six months ahead; who is late, and who falls due in the next 30 days.",
   sources: "The work and the money each marketing source brings (new patients, work done, money in, what its campaigns cost), and each campaign's.",
+  balance: "What the clinic holds (stock at cost, what patients and payers owe it) and what it owes (bills to pay, patients' credit) on a day, and the difference. Each line opens the page that keeps it.",
 };
 
 /**
  * `/dashboard/finance/reports?report=income|production|branches|adjustments|balances|procedures|providers
  * &period=28d|…&clinicId=` — the owner's financial reports, Dentalore's set, on the clinic's books
- * (see modules/finance/reports.ts for how each figure is counted), each with its CSV.
+ * (see modules/finance/reports.ts for how each figure is counted), each with its CSV; the
+ * month-by-month ones (`&months=`), and the balance sheet of a day (`report=balance&date=`).
  */
 export default async function FinanceReportsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
@@ -99,26 +103,29 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
   const period = scope.period;
   const tz = scope.timezone;
   const monthly = isMonthlyReport(report);
+  // The day close and the balance sheet are of one day, chosen with the branch in one form.
+  const ofADay = report === "day" || report === "balance";
   const months = monthWindow(scope.filters.months);
-  const keep: Record<string, string> = { ...(monthly ? { months: String(months) } : periodQuery(period)), ...(scope.clinicId ? { clinicId: scope.clinicId } : {}) };
+  const keep: Record<string, string> = { ...(monthly ? { months: String(months) } : report === "balance" ? {} : periodQuery(period)), ...(scope.clinicId ? { clinicId: scope.clinicId } : {}) };
   const href = (entries: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...keep, report, ...entries })) if (v) params.set(k, v);
     return `/dashboard/finance/reports?${params.toString()}`;
   };
   const filterEntries = { status: scope.filters.status, doctorId: scope.filters.doctorId, type: scope.filters.type };
-  const csvQuery = new URLSearchParams(Object.entries({ ...keep, ...filterEntries, ...(report === "day" ? { date: period.fromKey } : {}), format: "csv" }).filter((e): e is [string, string] => Boolean(e[1])));
+  const csvQuery = new URLSearchParams(Object.entries({ ...keep, ...filterEntries, ...(ofADay ? { date: period.fromKey } : {}), format: "csv" }).filter((e): e is [string, string] => Boolean(e[1])));
   const day = (key: string) => formatDateInTz(fromDateKey(key, tz)!, tz, { weekday: "short", day: "numeric", month: "short" });
   const previous = { fromKey: dateKeyInTz(period.previous.from, tz), toKey: dateKeyInTz(new Date(period.previous.to.getTime() - 1), tz) };
 
   return (
     <div className="space-y-6">
-      <SectionTitle title="Finance reports" description="The clinic's books day by day (Dentalore's reports: the money in, the work done, the adjustments and what patients owe) and month by month (profit, what is owed, what is collected, plans accepted, instalments and marketing)." />
+      <SectionTitle title="Finance reports" description="The clinic's books day by day (Dentalore's reports: the money in, the work done, the adjustments and what patients owe) and month by month (profit, what is owed, what is collected, plans accepted, instalments and marketing), and what it holds and owes on a day." />
 
       <nav aria-label="Reports" className="-mx-4 space-y-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
         {[
           { group: "Day by day", keys: DAILY_REPORTS },
           { group: "Month by month", keys: MONTHLY_REPORTS },
+          { group: "On a day", keys: POSITION_REPORTS },
         ].map(({ group, keys }) => (
           <div key={group} className="flex w-max items-center gap-2 sm:w-auto">
             <span className="data-label hidden w-28 shrink-0 sm:block">{group}</span>
@@ -126,7 +133,7 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
               {keys.map((key) => (
                 <li key={key}>
                   <Link
-                    href={`/dashboard/finance/reports?${new URLSearchParams({ ...(scope.clinicId ? { clinicId: scope.clinicId } : {}), ...(isMonthlyReport(key) === monthly ? keep : {}), report: key }).toString()}`}
+                    href={`/dashboard/finance/reports?${new URLSearchParams({ ...(scope.clinicId ? { clinicId: scope.clinicId } : {}), ...(key !== "balance" && report !== "balance" && isMonthlyReport(key) === monthly ? keep : {}), report: key }).toString()}`}
                     scroll={false}
                     aria-current={key === report ? "page" : undefined}
                     className={cn(
@@ -151,9 +158,9 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
           </div>
           <CsvLink href={`/api/finance/reports/${report}?${csvQuery.toString()}`} label="Download CSV" />
         </div>
-        {report === "day" ? (
+        {ofADay ? (
           <form method="get" className="flex flex-wrap items-end gap-2" aria-label="Day">
-            <input type="hidden" name="report" value="day" />
+            <input type="hidden" name="report" value={report} />
             <Input type="date" name="date" defaultValue={period.fromKey} max={dateKeyInTz(new Date(), tz)} aria-label="Day" className="w-44" />
             {scope.clinics.length > 1 ? (
               <Select name="clinicId" defaultValue={scope.clinicId ?? ""} aria-label="Branch" className="w-56">
@@ -196,7 +203,7 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
         ) : (
           <PeriodPicker basePath="/dashboard/finance/reports" preset={period.preset} fromKey={period.fromKey} toKey={period.toKey} previous={previous} keep={{ report, ...(scope.clinicId ? { clinicId: scope.clinicId } : {}), ...Object.fromEntries(Object.entries(filterEntries).filter((e): e is [string, string] => Boolean(e[1]))) }} />
         )}
-        {scope.clinics.length > 1 && report !== "branches" && report !== "day" ? (
+        {scope.clinics.length > 1 && report !== "branches" && !ofADay ? (
           <form method="get" className="flex flex-wrap items-end gap-2" aria-label="Branch">
             <input type="hidden" name="report" value={report} />
             {Object.entries(monthly ? { months: String(months) } : periodQuery(period)).map(([k, v]) => (
@@ -232,10 +239,19 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
       {report === "acceptance" ? <Acceptance scope={scope} /> : null}
       {report === "instalments" ? <InstalmentsDue scope={scope} /> : null}
       {report === "sources" ? <Sources scope={scope} /> : null}
+      {report === "balance" ? <BalanceSheet scope={scope} /> : null}
 
       <Card className="space-y-2 text-sm" aria-label="How these are counted">
         <h2 className="font-display text-base font-medium">How these are counted</h2>
         <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+          {report === "balance" ? (
+            <>
+              <li>Inventory is every item at what was paid for it, by weighted average: a receipt adds its units at their cost, and what is used, written off or corrected takes value out at the average. It is counted from the stock movements up to the end of the day chosen.</li>
+              <li>Owed by patients is what is still due on their open invoices; owed by insurers and companies is what is owed on their claims: the same figures as Owed by age.</li>
+              <li>Owed to suppliers is every bill dated up to the day, less what was paid on it by then; voided bills and payments never count. Patients in credit is money paid ahead and not yet used: the clinic holds it for them, whatever the branch.</li>
+              <li>The net position is what the clinic holds less what it owes, of these lines only. Bank balances, cash, equipment, loans, the owner&apos;s capital, doctors&apos; pay not paid yet and work not invoiced yet are not in it.</li>
+            </>
+          ) : null}
           {monthly ? (
             <>
               <li>Revenue is the work done (net production, as below) less what was written off as never to be paid; profit is revenue less the expenses, by the day each was billed, and the doctors&apos; pay as their monthly statements have it (a month not closed yet: as it stands).</li>
@@ -244,10 +260,14 @@ export default async function FinanceReportsPage({ searchParams }: { searchParam
               <li>A treatment plan withdrawn or replaced by a revision is left out; the revision counts. A patient&apos;s source is where they first came from; campaign costs are spread over the days each ran.</li>
             </>
           ) : null}
-          <li>Production is the work charged to patients, on the day it was done. Gross is its price before any discount; net is gross less discounts and work cancelled, plus consultation fees. It equals what the patients&apos; accounts were charged.</li>
-          <li>A course&apos;s own discount is spread over its sessions as its price is. A cancellation is counted on the day it is made; the day the work was done keeps its figures.</li>
-          <li>Income is the money that came in (payments, deposits, consultation fees) less refunds, on the day it was taken. Voided payments never count.</li>
-          <li>A doctor&apos;s collections are the money put towards their invoiced work, each payment shared over the invoice&apos;s lines, plus their consultation fees.</li>
+          {report !== "balance" ? (
+            <>
+              <li>Production is the work charged to patients, on the day it was done. Gross is its price before any discount; net is gross less discounts and work cancelled, plus consultation fees. It equals what the patients&apos; accounts were charged.</li>
+              <li>A course&apos;s own discount is spread over its sessions as its price is. A cancellation is counted on the day it is made; the day the work was done keeps its figures.</li>
+              <li>Income is the money that came in (payments, deposits, consultation fees) less refunds, on the day it was taken. Voided payments never count.</li>
+              <li>A doctor&apos;s collections are the money put towards their invoiced work, each payment shared over the invoice&apos;s lines, plus their consultation fees.</li>
+            </>
+          ) : null}
           <li>Days run on the clinic&apos;s clock ({tz}).</li>
         </ul>
       </Card>

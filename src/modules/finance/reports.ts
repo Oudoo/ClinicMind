@@ -46,7 +46,9 @@ import { payerMoneyIn } from "@/modules/insurance/money";
 /** Dentalore's daily set, then the month-by-month reports (modules/finance/monthly-reports.ts). */
 export const DAILY_REPORTS = ["day", "income", "production", "branches", "adjustments", "balances", "procedures", "providers"] as const;
 export const MONTHLY_REPORTS = ["pnl", "owed", "collection", "acceptance", "instalments", "sources"] as const;
-export const FINANCE_REPORTS = [...DAILY_REPORTS, ...MONTHLY_REPORTS] as const;
+/** What the clinic holds and owes on one day (modules/finance/balance-sheet.ts). */
+export const POSITION_REPORTS = ["balance"] as const;
+export const FINANCE_REPORTS = [...DAILY_REPORTS, ...MONTHLY_REPORTS, ...POSITION_REPORTS] as const;
 export type FinanceReportKey = (typeof FINANCE_REPORTS)[number];
 export type MonthlyReportKey = (typeof MONTHLY_REPORTS)[number];
 
@@ -65,6 +67,7 @@ export const FINANCE_REPORT_LABELS: Record<FinanceReportKey, string> = {
   acceptance: "Case acceptance",
   instalments: "Instalments due",
   sources: "Revenue by source",
+  balance: "Balance sheet",
 };
 
 /** The month-by-month reports cover the last 3, 6 or 12 months, this one to today. */
@@ -85,7 +88,7 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentType, string> = {
 };
 
 export const ReportFilters = z.object({
-  /** Day close: the day (YYYY-MM-DD), today by default. */
+  /** Day close and balance sheet: the day (YYYY-MM-DD), today by default. */
   date: zOptionalText(10),
   period: zOptionalText(16),
   from: zOptionalText(10),
@@ -122,13 +125,17 @@ export async function reportScope(tenantId: string, raw: Record<string, string |
     db.clinic.findMany({ where: { tenantId, ...notDeleted }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, name: true } }),
   ]);
   if (filters.clinicId && !clinics.some((c) => c.id === filters.clinicId)) throw new TenantScopeError("clinic", filters.clinicId);
-  // The day close covers one day; the month-by-month reports whole months to today; the others a period.
+  // The day close and the balance sheet cover one day; the month-by-month reports whole months to today; the others a period.
   const day = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) && fromDateKey(filters.date, timezone) ? filters.date : null;
   const today = dateKeyInTz(now, timezone);
+  // A balance sheet is never of a day still to come.
+  const asOf = day && day <= today ? day : today;
   const period =
     raw.report === "day"
       ? resolvePeriod({ period: "custom", from: day ?? today, to: day ?? today }, timezone, now)
-      : isMonthlyReport(raw.report)
+      : raw.report === "balance"
+        ? resolvePeriod({ period: "custom", from: asOf, to: asOf }, timezone, now)
+        : isMonthlyReport(raw.report)
         ? resolvePeriod({ period: "custom", from: `${monthsBack(today.slice(0, 7), monthWindow(filters.months) - 1)}-01`, to: today }, timezone, now)
         : resolvePeriod({ period: filters.period, from: filters.from, to: filters.to }, timezone, now);
   return { tenantId, timezone, period, clinicId: filters.clinicId ?? null, clinics, defaultClinicId: clinics[0]?.id ?? null, filters };
@@ -1168,6 +1175,7 @@ const productionCells = (p: ProductionTotals): CsvCell[] => [p.gross, p.discount
 export async function financeReportCsv(scope: ReportScope, key: FinanceReportKey): Promise<{ filename: string; csv: string }> {
   // Loaded when asked for: the month-by-month reports build on this module's.
   if (isMonthlyReport(key)) return (await import("./monthly-reports")).monthlyReportCsv(scope, key);
+  if (key === "balance") return (await import("./balance-sheet")).balanceSheetCsv(scope);
   const filename = `${key}-${scope.period.fromKey}-to-${scope.period.toKey}.csv`;
   const date = (iso: string) => formatDateInTz(new Date(iso), scope.timezone);
   if (key === "day") {
@@ -1256,6 +1264,7 @@ export async function financeReportCsv(scope: ReportScope, key: FinanceReportKey
 export async function financeReport(scope: ReportScope, key: FinanceReportKey) {
   const base = { report: key, period: { preset: scope.period.preset, from: scope.period.fromKey, to: scope.period.toKey }, clinicId: scope.clinicId, timezone: scope.timezone };
   if (isMonthlyReport(key)) return { ...base, ...(await (await import("./monthly-reports")).monthlyReport(scope, key)) };
+  if (key === "balance") return { ...base, ...(await (await import("./balance-sheet")).balanceSheetReport(scope)) };
   switch (key) {
     case "day":
       return { ...base, ...(await dayCloseReport(scope)) };
