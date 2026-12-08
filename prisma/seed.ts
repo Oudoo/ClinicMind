@@ -224,7 +224,7 @@ async function main() {
     const day = calendarDay(offset);
     if (day.weekday === 5) continue; // closed on Fridays
     const isToday = JSON.stringify(day) === todayKey;
-    const n = day.weekday === 6 ? between(5, 8) : between(8, 13);
+    const n = day.weekday === 6 ? between(8, 12) : between(14, 20);
     const chosen = [...slots].sort(() => rand() - 0.5).slice(0, n).sort((a, b) => a - b);
     // No double bookings in the seed either: a doctor or a room stays busy until
     // its last live booking of the day ends (the database enforces the same).

@@ -2,5 +2,6 @@
   "action": "deploy",
   "domain": "cm.growcdx.com",
   "app": ".hostinger/app",
-  "requestedAt": "2026-12-08T09:43Z"
+  "reseed": true,
+  "requestedAt": "2026-12-08T11:33Z"
 }
