@@ -543,7 +543,12 @@ export async function sendInvoice(tenantId: string, id: string, actor: Actor = {
 /** The invoice behind a patient's link, or null. Public: the token is the only key. */
 export async function invoiceByToken(token: string): Promise<InvoiceDTO | null> {
   if (!looksLikeToken(token)) return null;
-  const found = await systemDb.invoice.findUnique({ where: { shareTokenHash: hashToken(token, INVOICE_PURPOSE) }, select: { id: true, tenantId: true, status: true } });
+  const found = await systemDb.invoice.findUnique({
+    where: { shareTokenHash: hashToken(token, INVOICE_PURPOSE) },
+    select: { id: true, tenantId: true, status: true, tenant: { select: { status: true, deletedAt: true } } },
+  });
   if (!found || found.status === "DRAFT") return null;
+  // A clinic that is not active serves no link: the same null an unknown token gets, so the link says nothing.
+  if (found.tenant.deletedAt || found.tenant.status !== "ACTIVE") return null;
   return withTenant(found.tenantId, () => load(found.tenantId, found.id));
 }

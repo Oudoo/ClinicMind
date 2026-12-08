@@ -189,8 +189,13 @@ function validatePhotos(photos: PhotoUpload[]): void {
  */
 async function tenantOfToken(token: string): Promise<string | null> {
   if (!looksLikeToken(token)) return null;
-  const row = await systemDb.conciergeTask.findUnique({ where: { tokenHash: checkInTokenHash(token) }, select: { tenantId: true } });
-  return row?.tenantId ?? null;
+  const row = await systemDb.conciergeTask.findUnique({
+    where: { tokenHash: checkInTokenHash(token) },
+    select: { tenantId: true, tenant: { select: { status: true, deletedAt: true } } },
+  });
+  // A clinic that is not active serves no link: the same null an unknown token gets, so the link says nothing.
+  if (!row || row.tenant.deletedAt || row.tenant.status !== "ACTIVE") return null;
+  return row.tenantId;
 }
 
 async function findTaskByToken(token: string, now: Date): Promise<LoadedTask | null> {
