@@ -163,7 +163,7 @@ Labels are sentence case. No capitals for emphasis, no letter-spacing on labels,
   state follow the role (`navPlan` in `src/components/dashboard/shell.tsx`). Settings and "How
   do I…" are in the top bar, beside the notifications. A new page goes into the group of the
   work it belongs to, never into the top four. Settings is one page per section (`?tab=`):
-  branding, domain, team, services, packages (the price list), pay rules, notifications,
+  branding, domain, team, services, packages (the price list), pay rules, import data, notifications,
   messaging, reminders, discounts, embed, audit log.
 - **The assistant** is a round button at the bottom left of every screen, for clinicians: a
   panel with Chat (the clinic's records) and Evidence (the literature and the library).

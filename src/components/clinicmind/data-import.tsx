@@ -197,7 +197,7 @@ function ImportStep({ step }: { step: (typeof STEPS)[number] }) {
                   void run(true, e.target.checked);
                 }}
               />
-              <span>Add these doctors to the team (they cannot sign in until you invite them)</span>
+              <span>Add these doctors to the team (for the calendar only: they get no sign-in)</span>
             </label>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +240,7 @@ function SummaryLines({ summary, one, many }: { summary: ImportSummary; one: str
   }
   if (doctors.matched.length) lines.push(`On your team already: ${doctors.matched.join(", ")}.`);
   if (doctors.created.length) {
-    lines.push(`${planned ? "Will be added to the team" : "Added to the team"}: ${doctors.created.join(", ")}. They cannot sign in until you invite them.`);
+    lines.push(`${planned ? "Will be added to the team" : "Added to the team"}: ${doctors.created.join(", ")}. They are on the calendar only and have no sign-in.`);
   } else if (doctors.unmatched.length) {
     lines.push(`Not on your team: ${doctors.unmatched.join(", ")}.`);
   }
