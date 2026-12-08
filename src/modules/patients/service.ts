@@ -1,7 +1,8 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type TimelineKind, type UserRole } from "@prisma/client";
 import { z } from "zod";
 import { db, notDeleted } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { can } from "@/lib/auth/rbac";
 import { ingestInBackground } from "@/modules/knowledge/ingest";
 import { parsePaging, zDate, zOptionalText, zPhone, zText } from "@/lib/validation";
 import { endOfDayInTz, fromDateKey, startOfWeekInTz, zonedParts, zonedTimeToUtc } from "@/lib/time";
@@ -35,6 +36,42 @@ export interface Actor {
   email?: string | null;
   ip?: string | null;
 }
+
+/**
+ * What the caller may read of a patient's record. Clinical content (medical
+ * history, medications, visits, consultations, the clinical lines of the
+ * timeline) is for those who read consultations; the front desk works from the
+ * profile, the contact details, the bookings, the counts and the money.
+ * Callers pass a capability, never a role name: the reads leave the clinical
+ * parts out of the query when it is absent, so nothing is fetched to be
+ * stripped afterwards.
+ */
+export interface PatientReadAccess {
+  clinical: boolean;
+}
+
+export function patientReadAccess(role: UserRole): PatientReadAccess {
+  return { clinical: can(role, "consultations:read") };
+}
+
+/**
+ * The timeline lines a reader without clinical access keeps: bookings, calls
+ * and messages, money, procedures as billed, plans, insurance and where the
+ * patient came from. An allow-list, so a kind added later stays clinical until
+ * someone decides otherwise. Diagnoses, prescriptions, visits, dictated notes,
+ * AI notes, lab results, check-in answers, escalations and onboarding forms
+ * state the patient's health in their titles or bodies.
+ */
+export const DESK_TIMELINE_KINDS = [
+  "APPOINTMENT",
+  "CALL",
+  "WHATSAPP_MESSAGE",
+  "PAYMENT",
+  "PROCEDURE",
+  "DOCUMENT",
+  "INSURANCE",
+  "LEAD",
+] as const satisfies readonly TimelineKind[];
 
 // ── Input schemas ─────────────────────────────────────────────────────────────
 
@@ -383,12 +420,18 @@ const DAY_MS = 86_400_000;
 const SORT_SCAN_CAP = 5000;
 const EXPORT_CAP = 5000;
 
-const listInclude = {
-  medicalHistory: true,
+const deskListInclude = {
   _count: { select: { appointments: true, visits: true } },
 } satisfies Prisma.PatientInclude;
 
-export type PatientListItem = Prisma.PatientGetPayload<{ include: typeof listInclude }>;
+const clinicalListInclude = {
+  ...deskListInclude,
+  medicalHistory: true,
+} satisfies Prisma.PatientInclude;
+
+/** A list row. `medicalHistory` is read (and present) only for a reader with clinical access. */
+export type PatientListItem = Prisma.PatientGetPayload<{ include: typeof deskListInclude }> &
+  Partial<Pick<Prisma.PatientGetPayload<{ include: typeof clinicalListInclude }>, "medicalHistory">>;
 
 /** A list row with the per-patient activity the registry shows and sorts by. */
 export interface PatientListRow extends PatientListItem {
@@ -598,8 +641,10 @@ function sortIdsBy(ids: string[], at: (id: string) => Date | undefined, directio
 async function queryPatients(
   tenantId: string,
   opts: ListPatientsOptions,
+  access: PatientReadAccess,
   limits = { pageSize: 25, maxPageSize: 100 },
 ): Promise<PatientPage> {
+  const listInclude = access.clinical ? clinicalListInclude : deskListInclude;
   // Reuse the request-level paging bounds (default 25, max 100) whoever calls.
   const params = new URLSearchParams();
   if (opts.page !== undefined) params.set("page", String(opts.page));
@@ -680,30 +725,22 @@ async function queryPatients(
 }
 
 /**
- * Paginated, searchable registry of the tenant's patients, newest first.
- *
- * The legacy form `listPatients(tenantId, search?)` returns the first 100
- * matches as a bare array and is kept for existing callers (the consultation
- * page); new code passes an options object and receives the page envelope.
+ * Paginated, searchable registry of the tenant's patients, newest first. Each
+ * row carries its medical history only for a reader with clinical access.
  */
-export function listPatients(tenantId: string, search?: string): Promise<PatientListItem[]>;
-export function listPatients(tenantId: string, options: ListPatientsOptions): Promise<PatientPage>;
-export async function listPatients(
-  tenantId: string,
-  arg?: string | ListPatientsOptions,
-): Promise<PatientListItem[] | PatientPage> {
-  if (arg === undefined || typeof arg === "string") {
-    const { patients } = await queryPatients(tenantId, { q: arg, pageSize: 100 });
-    return patients;
-  }
-  return queryPatients(tenantId, arg);
+export function listPatients(tenantId: string, options: ListPatientsOptions, access: PatientReadAccess): Promise<PatientPage> {
+  return queryPatients(tenantId, options, access);
 }
 
-/** The whole filtered set (up to 5,000 rows) for the CSV export. */
+/**
+ * The whole filtered set (up to 5,000 rows) for the CSV export. The file has
+ * no clinical column, so nothing clinical is read for it.
+ */
 export async function listPatientsForExport(tenantId: string, opts: ListPatientsOptions): Promise<PatientPage> {
   return queryPatients(
     tenantId,
     { ...opts, page: 1, pageSize: EXPORT_CAP },
+    { clinical: false },
     { pageSize: EXPORT_CAP, maxPageSize: EXPORT_CAP },
   );
 }
@@ -770,68 +807,52 @@ export async function listPatientTags(tenantId: string): Promise<{ tag: string; 
 // ── Patient record ────────────────────────────────────────────────────────────
 
 /**
- * The full record for the patient page: profile, medical history, medications
- * (active first), the latest 100 timeline events, the latest 20 visits (with
- * the doctor), the latest 20 consultations and the next 10 appointments.
+ * The record for the patient page. Everyone who reads patients gets the
+ * profile, the counts, the day of the last visit, the next 10 appointments and
+ * the latest 100 timeline events they may see. A reader with clinical access
+ * (`clinical: true`) also gets the medical history, the medications (active
+ * first), the latest 20 visits (with the doctor) and the latest 20
+ * consultations, and every kind of timeline event; without it those keys are
+ * absent and the timeline holds the administrative kinds only.
  * Archived patients are returned too (with `deletedAt` set) so they can be
  * reviewed and restored; `null` when the id is not in the tenant.
  */
-export async function getPatient(tenantId: string, id: string) {
+export async function getPatient(tenantId: string, id: string, access: PatientReadAccess) {
   const now = new Date();
-  const patient = await db.patient.findFirst({
-    where: { id, tenantId },
-    include: {
-      medicalHistory: true,
-      _count: { select: { appointments: true, visits: true, documents: true, timeline: true } },
-      medications: {
-        where: { tenantId },
-        orderBy: [{ active: "desc" }, { startDate: "desc" }, { createdAt: "desc" }],
-      },
-      timeline: { where: { tenantId }, orderBy: { occurredAt: "desc" }, take: 100 },
-      visits: {
-        where: { tenantId },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-        include: {
-          doctor: { select: { id: true, fullName: true, email: true } },
-          consultation: { select: { id: true, status: true } },
+  const [patient, lastVisit, clinical] = await Promise.all([
+    db.patient.findFirst({
+      where: { id, tenantId },
+      include: {
+        _count: { select: { appointments: true, visits: true, documents: true, timeline: true } },
+        timeline: {
+          where: { tenantId, ...(access.clinical ? {} : { kind: { in: [...DESK_TIMELINE_KINDS] } }) },
+          orderBy: { occurredAt: "desc" },
+          take: 100,
+        },
+        appointments: {
+          where: {
+            tenantId,
+            ...notDeleted,
+            startsAt: { gte: now },
+            status: { notIn: ["CANCELLED", "NO_SHOW"] },
+          },
+          orderBy: { startsAt: "asc" },
+          take: 10,
+          include: { clinic: { select: { id: true, name: true } } },
         },
       },
-      consultations: {
-        where: { tenantId },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-        select: {
-          id: true,
-          status: true,
-          summary: true,
-          visitId: true,
-          doctorId: true,
-          reviewedAt: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      },
-      appointments: {
-        where: {
-          tenantId,
-          ...notDeleted,
-          startsAt: { gte: now },
-          status: { notIn: ["CANCELLED", "NO_SHOW"] },
-        },
-        orderBy: { startsAt: "asc" },
-        take: 10,
-        include: { clinic: { select: { id: true, name: true } } },
-      },
-    },
-  });
+    }),
+    // When the patient was last seen is a count-like fact the desk schedules by; what was said is not read here.
+    db.visit.aggregate({ where: { tenantId, patientId: id }, _max: { createdAt: true } }),
+    access.clinical ? clinicalRecord(tenantId, id) : null,
+  ]);
   if (!patient) return null;
 
   // Appointments and consultations carry a bare doctorId; resolve the names
   // in one tenant-scoped lookup so the UI never has to.
   const doctorIds = new Set<string>();
   for (const a of patient.appointments) if (a.doctorId) doctorIds.add(a.doctorId);
-  for (const c of patient.consultations) if (c.doctorId) doctorIds.add(c.doctorId);
+  for (const c of clinical?.consultations ?? []) if (c.doctorId) doctorIds.add(c.doctorId);
   const doctors = doctorIds.size
     ? await db.user.findMany({
         where: { id: { in: [...doctorIds] }, tenantId },
@@ -841,12 +862,59 @@ export async function getPatient(tenantId: string, id: string) {
   const doctorById = new Map(doctors.map((d) => [d.id, d]));
   const doctorFor = (doctorId: string | null) => (doctorId ? (doctorById.get(doctorId) ?? null) : null);
 
-  const { appointments, consultations, ...profile } = patient;
-  return {
+  const { appointments, ...profile } = patient;
+  const shared = {
     ...profile,
-    consultations: consultations.map((c) => ({ ...c, doctor: doctorFor(c.doctorId) })),
+    lastVisitAt: lastVisit._max.createdAt,
     upcomingAppointments: appointments.map((a) => ({ ...a, doctor: doctorFor(a.doctorId) })),
   };
+  if (!clinical) return { ...shared, clinical: false as const };
+  return {
+    ...shared,
+    clinical: true as const,
+    medicalHistory: clinical.medicalHistory,
+    medications: clinical.medications,
+    visits: clinical.visits,
+    consultations: clinical.consultations.map((c) => ({ ...c, doctor: doctorFor(c.doctorId) })),
+  };
+}
+
+export type PatientRecord = NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+
+/** The clinical half of a record; only ever called for a reader with clinical access. */
+async function clinicalRecord(tenantId: string, patientId: string) {
+  const [medicalHistory, medications, visits, consultations] = await Promise.all([
+    db.medicalHistory.findFirst({ where: { tenantId, patientId } }),
+    db.medication.findMany({
+      where: { tenantId, patientId },
+      orderBy: [{ active: "desc" }, { startDate: "desc" }, { createdAt: "desc" }],
+    }),
+    db.visit.findMany({
+      where: { tenantId, patientId },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      include: {
+        doctor: { select: { id: true, fullName: true, email: true } },
+        consultation: { select: { id: true, status: true } },
+      },
+    }),
+    db.consultation.findMany({
+      where: { tenantId, patientId },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      select: {
+        id: true,
+        status: true,
+        summary: true,
+        visitId: true,
+        doctorId: true,
+        reviewedAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+  ]);
+  return { medicalHistory, medications, visits, consultations };
 }
 
 // ── Mutations ─────────────────────────────────────────────────────────────────

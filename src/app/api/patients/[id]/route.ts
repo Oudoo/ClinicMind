@@ -2,7 +2,7 @@ import { getActingContext } from "@/lib/auth/session";
 import { assertCan } from "@/lib/auth/rbac";
 import { clientIp, crossOriginRejected, isSameOrigin } from "@/lib/auth/request";
 import { handleApiError, notFound, ok, unauthorized } from "@/lib/api";
-import { archivePatient, getPatient, updatePatient } from "@/modules/patients/service";
+import { archivePatient, getPatient, patientReadAccess, updatePatient } from "@/modules/patients/service";
 import { patientErrorResponse } from "../_lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -10,9 +10,12 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 /**
- * The full patient record (profile, medical history, medications, timeline,
- * visits, consultations, upcoming appointments). A patient of another tenant
- * is a 404, exactly like a missing one.
+ * The patient record: profile, counts, `lastVisitAt`, upcoming appointments
+ * and the timeline. With `consultations:read` it also carries the medical
+ * history, medications, visits and consultations (`clinical: true`); without
+ * it those keys are absent and the timeline holds the administrative lines
+ * only (`clinical: false`). A patient of another tenant is a 404, exactly
+ * like a missing one.
  */
 export async function GET(req: Request, { params }: Params) {
   try {
@@ -21,7 +24,7 @@ export async function GET(req: Request, { params }: Params) {
     if (!ctx) return unauthorized();
     assertCan(ctx.role, "patients:read");
 
-    const patient = await getPatient(ctx.tenantId, id);
+    const patient = await getPatient(ctx.tenantId, id, patientReadAccess(ctx.role));
     if (!patient) return notFound("patient");
     return ok({ patient });
   } catch (err) {

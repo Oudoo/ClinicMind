@@ -5,7 +5,7 @@ import { handleApiError, ok, unauthorized } from "@/lib/api";
 import { parsePaging } from "@/lib/validation";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import { parsePatientListQuery } from "@/modules/patients/filters";
-import { createPatient, listOptionsFromQuery, listPatients } from "@/modules/patients/service";
+import { createPatient, listOptionsFromQuery, listPatients, patientReadAccess } from "@/modules/patients/service";
 import { patientErrorResponse } from "./_lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +21,9 @@ export const dynamic = "force-dynamic";
  * name_desc | last_visit | next_appointment | age_desc | age_asc), `page`,
  * `pageSize`. Unknown values are ignored. Responds `{ patients, total, page,
  * pageSize }`; each patient carries `lastVisitAt`, `nextAppointmentAt`,
- * `upcomingCount` and `exact` (the search matched a phone / id exactly). A
- * `page` past the end answers the last page (and says which in `page`).
+ * `upcomingCount` and `exact` (the search matched a phone / id exactly), and
+ * `medicalHistory` only for a caller with `consultations:read`. A `page` past
+ * the end answers the last page (and says which in `page`).
  */
 export async function GET(req: Request) {
   try {
@@ -34,11 +35,15 @@ export async function GET(req: Request) {
     const { page, pageSize } = parsePaging(params);
     const query = parsePatientListQuery(params);
     const timezone = await getTenantTimezone(ctx.tenantId);
-    const result = await listPatients(ctx.tenantId, {
-      ...listOptionsFromQuery(query, timezone),
-      page,
-      pageSize,
-    });
+    const result = await listPatients(
+      ctx.tenantId,
+      {
+        ...listOptionsFromQuery(query, timezone),
+        page,
+        pageSize,
+      },
+      patientReadAccess(ctx.role),
+    );
     return ok(result);
   } catch (err) {
     return handleApiError(err);
