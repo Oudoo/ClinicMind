@@ -1,0 +1,38 @@
+name: Live check
+
+# Walks a running site as every demo account (scripts/live-check.mjs) and reports each page
+# that errs, with the first difference between the server's HTML and the browser's. Read only;
+# started by hand when a deploy's check fails and the cause is not in the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: The site to walk
+        default: https://cm.growcdx.com
+        required: true
+      accounts:
+        description: Demo accounts, space-separated (empty for all)
+        default: ""
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Walk the site
+        env:
+          E2E_BASE_URL: ${{ inputs.base_url }}
+          E2E_PASSWORD: ${{ secrets.SEED_DEMO_PASSWORD || 'Demo-Clinic-2026!' }}
+        run: node scripts/live-check.mjs ${{ inputs.accounts }}
