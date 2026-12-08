@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -78,7 +78,7 @@ jobs:
         run: npm run build
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     services:
       postgres:
@@ -127,11 +127,8 @@ jobs:
           PGDATABASE: clinicmind_e2e
           BACKUP_DIR: ${{ runner.temp }}/backups
         run: |
-          # The runner's client tools (PostgreSQL 18) write settings the 16 server rejects:
-          # dump and restore with the client of the server's own version.
-          sudo apt-get update -q > /dev/null
-          sudo apt-get install -y -q postgresql-client-16 > /dev/null
-          export PATH=/usr/lib/postgresql/16/bin:$PATH
+          # The drill needs client tools of the server's version: ubuntu-24.04 ships PostgreSQL 16
+          # (ubuntu-latest moved to 26.04 with 18, whose dumps the 16 server rejects).
           pg_dump --version
           bash scripts/backup.sh
           bash scripts/restore-drill.sh
