@@ -113,8 +113,18 @@ own section below.
 
 All colours are CSS variables, so the dark theme and a clinic's own accent need no rebuild.
 
-- **Ground and surfaces.** The page is `page`; the navigation rail is `rail`, a step darker and
-  cooler; content sits on `surface`. `muted` fills quiet chips and hovered rows.
+- **Ground and surfaces.** The page is `page`; content sits on `surface`. `muted` fills quiet
+  chips and hovered rows.
+- **Navigation.** The rail and the top bar are clinic blue with white text (`.cm-navy` in
+  `globals.css`). The class redefines the tokens inside it, so a link, the search field or an
+  icon button placed there reads on the blue without a variant of its own.
+- **Appointment statuses.** One solid colour per step of a visit, with white text, the same on
+  the calendar, the dashboard and every list: open (cyan), confirmed (navy), checked in (teal),
+  in progress (purple), completed (green), delayed (orange), cancelled (magenta), no show
+  (maroon), waiting list (olive). The tokens are `--st-*`; the classes, the words and the order
+  of the legend live in `src/modules/appointments/status-colors.ts`. Use them from there, never
+  a colour of your own. "Delayed" is not stored: it is a booked or confirmed visit whose time
+  has passed with nobody checked in.
 - **Text.** `ink` for content, `ink-muted` for labels and secondary lines. Both read at 4.5:1 or
   better on every ground above.
 - **Accent.** One colour, prescription ink (`#1D4B9A`) by default: the primary button, the current item, links, and
@@ -195,9 +205,19 @@ a card or row.
 - **Words for stored values**: nothing from the database is shown as stored (`PART_PAID`,
   `whatsapp_cloud`). A module's label map says it; otherwise `humanize()` and `roleLabel()` in
   `src/lib/utils.ts`.
-- **Appointment status** (`AppointmentStatusBadge`): every status has its own word, mark and
-  tone, listed in `STATUS_STYLE`. Use `plain` in a narrow place (a day's column of the week).
-  A booking is a time with a doctor; rooms are not shown or asked for anywhere.
+- **Appointment status** (`AppointmentStatusBadge`): a solid pill in the status colour, with its
+  word and a mark of its own. `plain` is a coloured dot and the word, for a narrow place.
+- **Calendar** (`AppointmentCalendar`): opens on today as a time grid, a column per doctor (or
+  per room when the day's bookings carry rooms, as records brought from another system do), each
+  booking a block in its status colour as tall as it is long. Week is a column per day; List is
+  the month as a table with its three counts. The legend names the colours and hides one when
+  pressed. Pressing a block opens the booking with its next step as the one green button;
+  pressing an empty slot books that time in that column.
+- **Dashboard**: today's appointments as coloured bars (the round button takes a visit to its
+  next step), the invoices to collect beside them, then what needs attention. The clinic's
+  figures and charts are folded under one line: the day's work is never buried under them.
+- **Simple first**: a screen opens on the few things done every day; settings, rarely used
+  filters and figures sit one press away (a tab, a folded section, the booking's panel).
 - **Next step**: where bookings are listed for someone who may change them, the usual next move
   (confirm, check in, start, complete: `NEXT_STATUS`) is one outlined button on the row; every
   other move is in the row's menu. Moves that record something clinical or financial ask first.

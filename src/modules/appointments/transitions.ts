@@ -58,14 +58,14 @@ export const MAX_DURATION_MINUTES = 480;
 export const DURATION_OPTIONS = [15, 20, 30, 45, 60] as const;
 
 export const STATUS_LABEL: Record<AppointmentStatus, string> = {
-  SCHEDULED: "Scheduled",
+  SCHEDULED: "Open",
   CONFIRMED: "Confirmed",
   CHECKED_IN: "Checked in",
   IN_PROGRESS: "In progress",
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",
-  NO_SHOW: "No-show",
-  WAITLISTED: "Waitlisted",
+  NO_SHOW: "No show",
+  WAITLISTED: "Waiting list",
 };
 
 /** Menu wording for moving an appointment from one status to another. */

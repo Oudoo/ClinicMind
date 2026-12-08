@@ -417,6 +417,8 @@ model Patient {
   notes              String?
   /// National ID or passport number, for the front desk's exact lookup.
   nationalId         String?
+  /// The clinic's own file number for the patient ("865"), kept when records come from another system.
+  fileNumber         String?
   city               String?
   /// First-touch source when the patient came through the CRM.
   source             LeadSource?
@@ -475,6 +477,7 @@ model Patient {
   @@index([tenantId])
   @@index([tenantId, householdHeadId])
   @@index([tenantId, nationalId])
+  @@index([tenantId, fileNumber])
   @@index([tenantId, phone])
   @@index([tenantId, createdAt])
   @@map("patients")

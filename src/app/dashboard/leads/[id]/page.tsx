@@ -18,14 +18,14 @@ import { ChannelBadge, LostReasonBadge, ObjectionBadges, OwnerChip, SourceBadge,
 export const dynamic = "force-dynamic";
 
 const APPOINTMENT_STATUS: Record<string, { label: string; tone: "default" | "accent" | "success" | "warning" | "danger" }> = {
-  SCHEDULED: { label: "Scheduled", tone: "default" },
+  SCHEDULED: { label: "Open", tone: "default" },
   CONFIRMED: { label: "Confirmed", tone: "accent" },
   CHECKED_IN: { label: "Checked in", tone: "accent" },
   IN_PROGRESS: { label: "In progress", tone: "accent" },
   COMPLETED: { label: "Attended", tone: "success" },
   CANCELLED: { label: "Cancelled", tone: "danger" },
-  NO_SHOW: { label: "No-show", tone: "danger" },
-  WAITLISTED: { label: "Waitlisted", tone: "warning" },
+  NO_SHOW: { label: "No show", tone: "danger" },
+  WAITLISTED: { label: "Waiting list", tone: "warning" },
 };
 
 /** `/dashboard/leads/[id]` — one lead: details, the stage stepper, follow-ups, conversations, consultation and patient. */

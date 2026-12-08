@@ -21,10 +21,11 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Appointments" };
 
 /**
- * `/dashboard/appointments?view=week|day&date=YYYY-MM-DD&doctorId=`
+ * `/dashboard/appointments?view=day|week|list&date=YYYY-MM-DD&doctorId=`
  *
- * Day and week boundaries follow the clinic's timezone (first clinic of the
- * tenant); the week starts on Saturday.
+ * The day is a time grid (a column per doctor or room), the week a column per day, the list
+ * the month of the chosen day as a table. Boundaries follow the clinic's timezone (first
+ * clinic of the tenant); the week starts on Saturday. It opens on today.
  */
 export default async function AppointmentsPage({
   searchParams,
@@ -36,17 +37,23 @@ export default async function AppointmentsPage({
   if (!ctx) return null;
 
   const timezone = await getTenantTimezone(ctx.tenantId);
-  const view: CalendarView = params.view === "day" ? "day" : "week";
+  const view: CalendarView = params.view === "week" ? "week" : params.view === "list" ? "list" : "day";
   const now = new Date();
   const anchor = (params.date ? fromDateKey(params.date, timezone) : null) ?? startOfDayInTz(now, timezone);
   const doctorFilter = params.doctorId?.trim().slice(0, 64) || undefined;
 
-  const rangeStart = view === "week" ? startOfWeekInTz(anchor, timezone) : anchor;
+  const anchorKey = dateKeyInTz(anchor, timezone);
+  // The list covers the month of the chosen day.
+  const monthStart = fromDateKey(`${anchorKey.slice(0, 7)}-01`, timezone) ?? anchor;
+  const nextMonth = fromDateKey(`${dateKeyInTz(addDays(monthStart, 32, timezone), timezone).slice(0, 7)}-01`, timezone) ?? addDays(monthStart, 31, timezone);
+  const prevMonth = fromDateKey(`${dateKeyInTz(addDays(monthStart, -1, timezone), timezone).slice(0, 7)}-01`, timezone) ?? addDays(monthStart, -30, timezone);
+
+  const rangeStart = view === "week" ? startOfWeekInTz(anchor, timezone) : view === "list" ? monthStart : anchor;
   const dayCount = view === "week" ? 7 : 1;
-  const rangeEnd = endOfDayInTz(addDays(rangeStart, dayCount - 1, timezone), timezone);
+  const rangeEnd = view === "list" ? endOfDayInTz(addDays(nextMonth, -1, timezone), timezone) : endOfDayInTz(addDays(rangeStart, dayCount - 1, timezone), timezone);
 
   const [appointments, doctors, hours] = await Promise.all([
-    listAppointments(ctx.tenantId, { from: rangeStart, to: rangeEnd, doctorId: doctorFilter }),
+    listAppointments(ctx.tenantId, { from: rangeStart, to: rangeEnd, doctorId: doctorFilter, ...(view === "list" ? { limit: 2000 } : {}) }),
     // Clinicians, plus the nurses who hold nurse-led procedure sessions.
     listStaff(ctx.tenantId, { kind: "PROCEDURE" }),
     getWorkingHours(ctx.tenantId),
@@ -63,12 +70,13 @@ export default async function AppointmentsPage({
     };
   });
 
-  const anchorKey = dateKeyInTz(anchor, timezone);
   const step = dayCount;
   const rangeLabel =
     view === "week"
       ? `${formatDateInTz(rangeStart, timezone, { day: "2-digit", month: "short" })} – ${formatDateInTz(rangeEnd, timezone)}`
-      : formatDateInTz(anchor, timezone, { weekday: "long", day: "2-digit", month: "short", year: "numeric" });
+      : view === "list"
+        ? formatDateInTz(monthStart, timezone, { month: "long", year: "numeric" })
+        : formatDateInTz(anchor, timezone, { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 
   return (
     <AppointmentCalendar
@@ -84,8 +92,8 @@ export default async function AppointmentsPage({
       hours={hours}
       doctorId={doctorFilter ?? ""}
       nav={{
-        prev: dateKeyInTz(addDays(anchor, -step, timezone), timezone),
-        next: dateKeyInTz(addDays(anchor, step, timezone), timezone),
+        prev: dateKeyInTz(view === "list" ? prevMonth : addDays(anchor, -step, timezone), timezone),
+        next: dateKeyInTz(view === "list" ? nextMonth : addDays(anchor, step, timezone), timezone),
         today: dateKeyInTz(now, timezone),
       }}
       canWrite={can(ctx.role, "appointments:write")}

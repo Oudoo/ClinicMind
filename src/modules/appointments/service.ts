@@ -590,7 +590,8 @@ export async function attachNoteAuthors<T extends { authorId: string | null }>(
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-export async function listAppointments(tenantId: string, filter: AppointmentListFilter) {
+/** `limit`: how many to read at most (500 unless said; never more than 2,000). */
+export async function listAppointments(tenantId: string, filter: AppointmentListFilter & { limit?: number }) {
   const rows = await db.appointment.findMany({
     where: {
       tenantId,
@@ -602,7 +603,7 @@ export async function listAppointments(tenantId: string, filter: AppointmentList
       ...(filter.patientId ? { patientId: filter.patientId } : {}),
     },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
-    take: 500,
+    take: Math.min(filter.limit ?? 500, 2000),
     include: appointmentInclude,
   });
   return attachDoctors(tenantId, rows.map(shape));

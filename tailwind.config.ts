@@ -43,6 +43,18 @@ const config: Config = {
           foreground: "hsl(var(--accent-foreground) / <alpha-value>)",
           muted: "hsl(var(--accent-muted) / <alpha-value>)",
         },
+        // Appointment statuses (src/modules/appointments/status-colors.ts).
+        st: {
+          open: "hsl(var(--st-open) / <alpha-value>)",
+          confirmed: "hsl(var(--st-confirmed) / <alpha-value>)",
+          "checked-in": "hsl(var(--st-checked-in) / <alpha-value>)",
+          "in-progress": "hsl(var(--st-in-progress) / <alpha-value>)",
+          completed: "hsl(var(--st-completed) / <alpha-value>)",
+          delayed: "hsl(var(--st-delayed) / <alpha-value>)",
+          cancelled: "hsl(var(--st-cancelled) / <alpha-value>)",
+          "no-show": "hsl(var(--st-no-show) / <alpha-value>)",
+          waitlist: "hsl(var(--st-waitlist) / <alpha-value>)",
+        },
         success: "hsl(var(--success) / <alpha-value>)",
         warning: "hsl(var(--warning) / <alpha-value>)",
         danger: "hsl(var(--danger) / <alpha-value>)",

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { UserRole } from "@prisma/client";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, ChevronDown, Plus } from "lucide-react";
 import { getActingContext } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { getOverview } from "@/modules/analytics/service";
@@ -10,7 +10,11 @@ import { DeltaChip, Columns, HBars } from "@/components/ui/kpi";
 import { formatNumber } from "@/lib/utils";
 import { NextAppointmentHero } from "@/components/clinicmind/next-appointment-hero";
 import { AttentionCard } from "@/components/clinicmind/attention-card";
-import { TodayRail } from "@/components/clinicmind/today-rail";
+import { TodayBoard } from "@/components/clinicmind/today-board";
+import { endOfDayInTz, startOfDayInTz } from "@/lib/time";
+import { getTenantTimezone, listAppointments } from "@/modules/appointments/service";
+import { toAppointmentDTO } from "@/modules/appointments/dto";
+import { listInvoices } from "@/modules/finance/invoices";
 import { daySummaryText } from "@/modules/appointments/day-summary";
 
 export const dynamic = "force-dynamic";
@@ -130,10 +134,22 @@ export default async function OverviewPage() {
   };
   const role = ctx?.role ?? "ASSISTANT";
   const desk = role === "RECEPTIONIST" || role === "ASSISTANT";
+  const clinician = role === "DOCTOR" || role === "NURSE";
   const figures = statsFor(role);
 
+  // Today's book, and what is waiting to be paid (for the roles that take money).
+  const now = new Date();
+  const timezone = ctx ? await getTenantTimezone(ctx.tenantId) : "UTC";
+  const takesMoney = Boolean(ctx && can(ctx.role, "payments:write"));
+  const [todays, unpaid] = ctx
+    ? await Promise.all([
+        can(ctx.role, "appointments:read") ? listAppointments(ctx.tenantId, { from: startOfDayInTz(now, timezone), to: endOfDayInTz(now, timezone) }) : Promise.resolve([]),
+        takesMoney ? listInvoices(ctx.tenantId, { status: "OPEN", pageSize: 6 }) : Promise.resolve(null),
+      ])
+    : [[], null];
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="space-y-4">
         <SectionTitle
           title="Today"
@@ -141,29 +157,84 @@ export default async function OverviewPage() {
           action={
             ctx && can(ctx.role, "appointments:read") ? (
               <Button asChild variant="outline">
-                <Link href="/dashboard/appointments?view=day">
+                <Link href="/dashboard/appointments">
                   <CalendarDays />
-                  Today&apos;s schedule
+                  Calendar
                 </Link>
               </Button>
             ) : null
           }
         />
-        {/* The day's work first: who is next, and what is waiting for this person. */}
+        {/* The day's book in colour, and beside it what is waiting: money to take, things to do. */}
         {ctx ? (
           <>
-            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-              <NextAppointmentHero tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} />
-              <AttentionCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} />
+            {/* A clinician's own next patient leads: the visit to start is one press away. */}
+            {clinician ? <NextAppointmentHero tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
+              <TodayBoard appointments={todays.map(toAppointmentDTO)} timezone={timezone} now={now.toISOString()} canWrite={can(ctx.role, "appointments:write")} />
+              <div className="space-y-4">
+                {unpaid ? (
+                  <section aria-label="Invoices to collect" className="overflow-hidden rounded-lg border border-border bg-card" data-testid="unpaid-invoices">
+                    <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+                      <h2 className="font-display text-base font-medium">
+                        Invoices to collect <span className="ml-1 text-sm font-normal tabular-nums text-muted-foreground">{unpaid.total}</span>
+                      </h2>
+                      <Link href="/dashboard/finance/invoices?status=OPEN" className="text-sm font-medium text-accent hover:underline">
+                        View all
+                      </Link>
+                    </div>
+                    {unpaid.invoices.length ? (
+                      <ul className="divide-y divide-border">
+                        {unpaid.invoices.map((inv) => {
+                          const share = inv.total > 0 ? Math.round(((inv.total - inv.due) / inv.total) * 100) : 0;
+                          return (
+                            <li key={inv.id} className="flex items-center gap-3 px-4 py-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-danger/50 text-[0.6875rem] font-medium tabular-nums" title={`${share}% paid`}>
+                                {share}%
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <Link href={`/dashboard/patients/${inv.patientId}?tab=procedures`} className="block truncate text-sm font-medium text-accent hover:underline">
+                                  {inv.patientName}
+                                </Link>
+                                <p className="text-xs tabular-nums text-muted-foreground">
+                                  {formatNumber(inv.total)} EGP · <span className="font-medium text-danger">{formatNumber(inv.due)} left</span>
+                                </p>
+                              </div>
+                              <Button asChild variant="success" size="sm">
+                                <Link href={`/dashboard/patients/${inv.patientId}?pay=1`}>
+                                  <Plus />
+                                  Payment
+                                </Link>
+                              </Button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="px-4 py-6 text-center text-sm text-muted-foreground">Every invoice is paid.</p>
+                    )}
+                  </section>
+                ) : null}
+                <AttentionCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} />
+              </div>
             </div>
-            {/* The whole day under it, at full width so each visit has room for a name. */}
-            <TodayRail tenantId={ctx.tenantId} role={ctx.role} />
           </>
         ) : null}
       </div>
 
+      {/* The figures and charts stay one press away: the day's work is not buried under them. */}
+      <details className="group rounded-lg border border-border bg-card" data-testid="overview-more">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+          <span>
+            Clinic figures and charts
+            <span className="ml-2 font-normal text-muted-foreground">
+              {formatNumber(booked)} today · {formatNumber(m?.upcoming7 ?? 0)} in the next 7 days · no-show rate {pct(noShow)}
+            </span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="space-y-6 border-t border-border p-4">
       <section className="space-y-3">
-        <SectionTitle level="section" title="Clinic figures" description="The whole clinic, with the change against the period before." />
         <StatStrip stats={figures.lead.map((key) => all[key])} data-testid="overview-figures" />
         {figures.more.length ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 px-1 text-sm" data-testid="overview-figures-more">
@@ -208,6 +279,8 @@ export default async function OverviewPage() {
           </Card>
         )}
       </div>
+        </div>
+      </details>
     </div>
   );
 }

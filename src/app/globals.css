@@ -40,6 +40,51 @@
     --success: 152 63% 28%;
     --warning: 30 92% 33%;
     --danger: 0 72% 45%;
+
+    /*
+     * The appointment status palette: one solid colour per step of a visit, the same on the
+     * calendar, the dashboard and every list, each dark enough for white text (4.5:1 or more).
+     * The same in dark mode: they are fills that carry their own text colour.
+     */
+    --st-open: 199 89% 36%; /* booked, not confirmed yet */
+    --st-confirmed: 223 63% 33%;
+    --st-checked-in: 172 80% 26%;
+    --st-in-progress: 272 67% 39%;
+    --st-completed: 143 60% 24%;
+    --st-delayed: 24 90% 38%;
+    --st-cancelled: 323 73% 40%;
+    --st-no-show: 0 77% 27%;
+    --st-waitlist: 58 70% 26%;
+  }
+
+  /*
+   * The navigation rail and the top bar: clinic blue with white text. The tokens are redefined
+   * inside it, so every control placed there (links, the search field, icon buttons) reads on
+   * the blue without a variant of its own. Menus opened from it render outside and stay white.
+   */
+  .cm-navy {
+    --sidebar: 209 86% 27%;
+    --background: 209 86% 27%;
+    --foreground: 0 0% 100%;
+    --card: 211 84% 19%;
+    --card-foreground: 0 0% 100%;
+    --muted: 209 70% 35%;
+    --muted-foreground: 209 60% 88%;
+    --border: 209 60% 36%;
+    --input: 209 50% 45%;
+    --accent: 196 100% 78%;
+    --accent-foreground: 211 84% 15%;
+    --accent-muted: 209 70% 35%;
+    --ring: 0 0% 100%;
+    color: hsl(var(--foreground));
+  }
+  .dark .cm-navy {
+    --sidebar: 211 60% 14%;
+    --background: 211 60% 14%;
+    --card: 211 60% 9%;
+    --muted: 211 45% 22%;
+    --border: 211 40% 24%;
+    --input: 211 35% 34%;
   }
 
   .dark {

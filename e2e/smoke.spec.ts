@@ -64,6 +64,9 @@ test.describe("signed-in clinic owner", () => {
     // The day's work comes first (who is next, what is waiting), then the clinic's figures.
     await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     await expect(page.getByTestId("attention-card")).toBeVisible();
+    await expect(page.getByTestId("today-board")).toBeVisible();
+    // The figures and charts are one press away.
+    await page.getByTestId("overview-more").locator("summary").click();
     await expect(page.getByTestId("overview-figures")).toContainText(/appointments today/i);
     // The owner's other figures follow the strip as one quiet line.
     await expect(page.getByTestId("overview-figures-more")).toContainText(/total patients/i);
@@ -78,7 +81,7 @@ test.describe("signed-in clinic owner", () => {
     });
     for (const [label, pattern] of [
       ["Patients", /patient/i],
-      ["Appointments", /appointment/i],
+      ["Calendar", /appointment|calendar/i],
       ["Consultations", /consultation/i],
       ["Lab work", /lab work/i],
       ["Conversations", /conversation/i],

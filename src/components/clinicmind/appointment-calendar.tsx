@@ -3,29 +3,34 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarPlus, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
-import { Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/primitives";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/http";
 import { balanceWords } from "@/modules/finance/ledger-copy";
-import { dateKeyInTz, fromDateKey } from "@/lib/time";
+import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { AppointmentDTO } from "@/modules/appointments/dto";
-import { isClosedDay } from "@/modules/appointments/rules";
-import { STATUS_LABEL, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
-import { AppointmentCard } from "./appointment-card";
+import { availableTransitions, isClosedDay } from "@/modules/appointments/rules";
+import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
+import { isReschedulable, STATUS_LABEL, transitionLabel, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
+import { AppointmentDayGrid, type GridColumn } from "./appointment-day-grid";
+import { AppointmentStatusBadge } from "./appointment-status";
 import { CancelAppointmentDialog } from "./appointment-cancel-dialog";
 import { NewAppointmentDialog } from "./appointment-new-dialog";
 import { NoShowDialog } from "./appointment-no-show-dialog";
 import { AppointmentNotesDialog } from "./appointment-notes-dialog";
 import { RescheduleAppointmentDialog } from "./appointment-reschedule-dialog";
 import { RecordPaymentDialog } from "./payment-record-dialog";
-import { describeApiError, describeConfirmation, staffLabel, type StaffOption } from "./appointment-shared";
-import { dayBreakdown, daySummaryText } from "@/modules/appointments/day-summary";
+import { describeApiError, describeConfirmation, NEXT_STATUS, staffLabel, type StaffOption } from "./appointment-shared";
 
-export type CalendarView = "week" | "day";
+export type CalendarView = "day" | "week" | "list";
+
+const VIEW_LABEL: Record<CalendarView, string> = { day: "Day", week: "Week", list: "List" };
 
 export interface CalendarDay {
   /** `YYYY-MM-DD` on the clinic clock. */
@@ -90,7 +95,16 @@ function Calendar({
 }: AppointmentCalendarProps) {
   const router = useRouter();
   const { toast } = useToast();
-  const [newOpen, setNewOpen] = useState(false);
+  // A new booking, with the slot pressed on the grid when there was one.
+  const [newSlot, setNewSlot] = useState<{ time?: string; doctorId?: string } | null>(null);
+  const newOpen = newSlot !== null;
+  const setNewOpen = (open: boolean) => setNewSlot(open ? {} : null);
+  // The booking opened from a block, read from the live list so it follows every change.
+  const [detailId, setDetailId] = useState<string | null>(null);
+  // Statuses taken out of view from the legend.
+  const [hidden, setHidden] = useState<ReadonlySet<VisualStatus>>(new Set());
+  // Columns of the day: a doctor each, or a room each. Null follows what the day's bookings carry.
+  const [columnsBy, setColumnsBy] = useState<"doctors" | "rooms" | null>(null);
   const [cancelTarget, setCancelTarget] = useState<AppointmentDTO | null>(null);
   const [noShowTarget, setNoShowTarget] = useState<AppointmentDTO | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<AppointmentDTO | null>(null);
@@ -136,78 +150,85 @@ function Calendar({
     }
   }
 
-  const actions = {
-    onTransition: (a: AppointmentDTO, status: AppointmentStatus) => void transition(a, status),
-    onCancel: setCancelTarget,
-    onNoShow: setNoShowTarget,
-    onReschedule: setRescheduleTarget,
-    onNotes: setNotesTarget,
-    ...(canPay ? { onPay: setPayTarget } : {}),
+  const shown = appointments.filter((a) => !hidden.has(visualStatus(a, now)));
+  const counts = new Map<VisualStatus, number>();
+  for (const a of appointments) {
+    const v = visualStatus(a, now);
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  const detail = detailId ? (appointments.find((a) => a.id === detailId) ?? null) : null;
+  // One dialog at a time: an action chosen in the booking's panel closes the panel first.
+  const from = <T,>(open: (a: T) => void) => (a: T) => {
+    setDetailId(null);
+    open(a);
   };
 
+  // The day's columns.
+  const withRoom = appointments.filter((a) => a.room).length;
+  const mode = columnsBy ?? (withRoom * 2 > appointments.length ? "rooms" : "doctors");
+  const columns: GridColumn[] = [];
+  if (view === "day") {
+    if (mode === "rooms") {
+      const rooms = [...new Set(appointments.map((a) => a.room).filter((r): r is string => Boolean(r)))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      columns.push(...rooms.map((r) => ({ key: r, label: r })));
+      if (appointments.some((a) => !a.room) || !rooms.length) columns.push({ key: "", label: "No room" });
+    } else {
+      const booked = new Set(appointments.map((a) => a.doctorId).filter(Boolean));
+      const staff = doctorId ? doctors.filter((d) => d.id === doctorId) : doctors.length <= 8 ? doctors : doctors.filter((d) => booked.has(d.id));
+      columns.push(...staff.map((d) => ({ key: d.id, label: staffLabel(d) })));
+      // Someone booked who is no longer on the list still has their column.
+      for (const a of appointments) {
+        if (a.doctorId && a.doctor && !columns.some((c) => c.key === a.doctorId)) columns.push({ key: a.doctorId, label: a.doctor.fullName });
+      }
+      if (appointments.some((a) => !a.doctorId) || !columns.length) columns.push({ key: "", label: "No doctor" });
+    }
+  }
+
   const byDay = new Map<string, AppointmentDTO[]>();
-  for (const a of appointments) {
+  for (const a of shown) {
     const key = dateKeyInTz(new Date(a.startsAt), timezone);
     byDay.set(key, [...(byDay.get(key) ?? []), a]);
   }
-  return (
-    <div className="space-y-4">
-      <SectionTitle
-        title="Appointments"
-        description={`Times are on the clinic clock (${timezone}).`}
-        action={
-          canWrite ? (
-            <Button type="button" onClick={() => setNewOpen(true)}>
-              <CalendarPlus className="h-4 w-4" />
-              New appointment
-            </Button>
-          ) : undefined
-        }
-      />
+  const unit = view === "list" ? "month" : view;
+  const group = (list: readonly VisualStatus[]) => list.reduce((n, s) => n + (counts.get(s) ?? 0), 0);
 
-      {/* The controls of the list below, not a panel of their own. */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+  return (
+    <div className="space-y-3">
+      {/* One bar: where you are, what you are looking at, and the one thing people come here to do. */}
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <nav aria-label="Date navigation" className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="icon">
-            <Link href={href({ date: nav.prev })} aria-label={`Previous ${view}`}>
+          <div className="inline-flex items-center overflow-hidden rounded-lg border border-border bg-card">
+            <Link href={href({ date: nav.prev })} aria-label={`Previous ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
               <ChevronLeft className="h-4 w-4" />
             </Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link href={href({ date: nav.today })}>Today</Link>
-          </Button>
-          <Button asChild variant="outline" size="icon">
-            <Link href={href({ date: nav.next })} aria-label={`Next ${view}`}>
+            <Link href={href({ date: nav.today })} className="flex h-9 items-center border-x border-border px-3 text-sm font-medium text-accent hover:bg-muted">
+              Today
+            </Link>
+            <Link href={href({ date: nav.next })} aria-label={`Next ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
               <ChevronRight className="h-4 w-4" />
             </Link>
-          </Button>
-          <h3 className="ml-1 text-sm font-medium">{rangeLabel}</h3>
+          </div>
+          <h2 className="ml-1 font-display text-xl font-medium tracking-[-0.01em] text-accent">{rangeLabel}</h2>
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="View" className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1">
-            {(["week", "day"] as const).map((v) => (
-              <Link
-                key={v}
-                href={href({ view: v })}
-                aria-current={view === v ? "page" : undefined}
-                className={cn(
-                  "inline-flex h-7 items-center rounded-md px-3 text-sm font-medium transition-colors",
-                  view === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {v === "week" ? "Week" : "Day"}
-              </Link>
-            ))}
-          </div>
+          {view === "day" && withRoom > 0 ? (
+            <div role="group" aria-label="Columns" className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1">
+              {(["doctors", "rooms"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => setColumnsBy(m)}
+                  className={cn("inline-flex h-7 items-center rounded-md px-3 text-sm font-medium transition-colors", mode === m ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                >
+                  {m === "doctors" ? "Doctors" : "Rooms"}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {/* Choosing a doctor shows their schedule at once. */}
-          <Select
-            key={doctorId}
-            aria-label="Doctor"
-            defaultValue={doctorId}
-            onChange={(e) => router.push(href({ doctorId: e.target.value }))}
-            className="h-9 w-full bg-card sm:w-52"
-          >
+          <Select key={doctorId} aria-label="Doctor" defaultValue={doctorId} onChange={(e) => router.push(href({ doctorId: e.target.value }))} className="h-9 w-full bg-card sm:w-48">
             <option value="">All doctors</option>
             {doctors.map((d) => (
               <option key={d.id} value={d.id}>
@@ -215,11 +236,85 @@ function Calendar({
               </option>
             ))}
           </Select>
+          <div role="group" aria-label="View" className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1">
+            {(["day", "week", "list"] as const).map((v) => (
+              <Link
+                key={v}
+                href={href({ view: v })}
+                aria-current={view === v ? "page" : undefined}
+                className={cn("inline-flex h-7 items-center rounded-md px-3 text-sm font-medium transition-colors", view === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+              >
+                {VIEW_LABEL[v]}
+              </Link>
+            ))}
+          </div>
+          {canWrite ? (
+            <Button type="button" variant="success" onClick={() => setNewOpen(true)}>
+              <CalendarPlus className="h-4 w-4" />
+              New appointment
+            </Button>
+          ) : null}
         </div>
       </div>
 
-      {view === "week" ? (
-        // One surface for the week: the days are divided by rules, and so are a day's bookings.
+      {/* The colours, named: each is also a switch that takes its bookings out of view. */}
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Statuses shown" data-testid="status-legend">
+        {VISUAL_STATUSES.map((s) => {
+          const off = hidden.has(s);
+          const n = counts.get(s) ?? 0;
+          return (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={!off}
+              title={off ? `Show ${VISUAL_LABEL[s].toLowerCase()}` : `Hide ${VISUAL_LABEL[s].toLowerCase()}`}
+              onClick={() =>
+                setHidden((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(s)) next.delete(s);
+                  else next.add(s);
+                  return next;
+                })
+              }
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-opacity",
+                off ? "bg-muted text-muted-foreground line-through" : STATUS_FILL[s],
+                !off && n === 0 && "opacity-60",
+              )}
+            >
+              {VISUAL_LABEL[s]}
+              <span className="tabular-nums">{n}</span>
+            </button>
+          );
+        })}
+        {hidden.size ? (
+          <button type="button" onClick={() => setHidden(new Set())} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-accent hover:bg-muted">
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Show all
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-1 text-xs text-muted-foreground">
+            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            Press a colour to hide it
+          </span>
+        )}
+      </div>
+
+      {view === "day" ? (
+        <AppointmentDayGrid
+          appointments={shown}
+          columns={columns}
+          columnOf={(a) => (mode === "rooms" ? (a.room ?? "") : (a.doctorId ?? ""))}
+          timezone={timezone}
+          hours={hours}
+          now={now}
+          isToday={anchorKey === todayKey}
+          showDoctor={mode === "rooms"}
+          onOpen={(a) => setDetailId(a.id)}
+          {...(canWrite ? { onCreate: (time: string, key: string) => setNewSlot({ time, ...(mode === "doctors" && key ? { doctorId: key } : {}) }) } : {})}
+        />
+      ) : view === "week" ? (
+        // One surface for the week: a column a day, every booking a block in its status colour.
         <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-border bg-border shadow-[0_1px_2px_rgba(26,32,44,0.04)] md:grid-cols-2 xl:grid-cols-7">
           {days.map((day) => {
             const list = byDay.get(day.key) ?? [];
@@ -231,7 +326,7 @@ function Calendar({
                   <Link
                     href={href({ view: "day", date: day.key })}
                     aria-current={isToday ? "date" : undefined}
-                    className={cn("truncate text-sm font-medium hover:underline", isToday ? "font-medium text-accent" : "text-foreground")}
+                    className={cn("truncate text-sm font-medium hover:underline", isToday ? "text-accent" : "text-foreground")}
                   >
                     {day.label}
                   </Link>
@@ -240,19 +335,29 @@ function Calendar({
                   </span>
                 </div>
                 {list.length ? (
-                  <div className="divide-y divide-border">
-                    {list.map((a) => (
-                      <AppointmentCard
-                        key={a.id}
-                        appointment={a}
-                        timezone={timezone}
-                        now={now}
-                        canWrite={canWrite}
-                        pending={pendingId === a.id}
-                        showDoctor={!doctorId}
-                        actions={actions}
-                      />
-                    ))}
+                  <div className="space-y-1 p-1.5">
+                    {list.map((a) => {
+                      const status = visualStatus(a, now);
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => setDetailId(a.id)}
+                          aria-label={`${formatTimeInTz(new Date(a.startsAt), timezone)} ${a.patient.fullName}, ${VISUAL_LABEL[status]}`}
+                          title={[VISUAL_LABEL[status], visitType(a), a.doctor?.fullName].filter(Boolean).join(" · ")}
+                          className={cn("block w-full rounded-md px-2 py-1.5 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground", STATUS_FILL[status], pendingId === a.id && "opacity-60")}
+                        >
+                          <span className="block text-xs tabular-nums text-white/90">
+                            {formatTimeInTz(new Date(a.startsAt), timezone)}
+                            {doctorId || !a.doctor ? "" : ` · ${a.doctor.fullName}`}
+                          </span>
+                          <span className="block truncate text-sm font-medium">{a.patient.fullName}</span>
+                          <span className="block truncate text-xs text-white/90" dir="auto">
+                            {visitType(a)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="px-2.5 py-3 text-xs text-muted-foreground">{date && isClosedDay(date, hours, timezone) ? "Closed" : "Nothing booked"}</p>
@@ -261,23 +366,100 @@ function Calendar({
             );
           })}
         </div>
-      ) : appointments.length ? (
-        <Card className="overflow-hidden p-0">
-          <p className="border-b border-border px-4 py-2.5 text-sm text-muted-foreground md:px-5" data-testid="day-summary">
-            {daySummaryText(dayBreakdown(appointments, now))}
-          </p>
-          <div className="divide-y divide-border">
-            {appointments.map((a) => (
-              <AppointmentCard key={a.id} appointment={a} timezone={timezone} now={now} canWrite={canWrite} pending={pendingId === a.id} layout="row" actions={actions} />
-            ))}
-          </div>
-        </Card>
       ) : (
-        <EmptyState
-          title="Nothing booked on this day"
-          hint={canWrite ? "Use “New appointment” to book a slot." : "Bookings from the front desk and the AI receptionist appear here."}
-        />
+        <div className="space-y-3">
+          {/* The month in three numbers, as the desk counts it. */}
+          <dl className="grid grid-cols-3 gap-3" data-testid="list-counters">
+            {(
+              [
+                ["Open", group(["SCHEDULED", "CONFIRMED", "CHECKED_IN", "IN_PROGRESS", "DELAYED", "WAITLISTED"]), "border-t-st-open"],
+                ["Completed", group(["COMPLETED"]), "border-t-st-completed"],
+                ["Cancelled or no show", group(["CANCELLED", "NO_SHOW"]), "border-t-st-cancelled"],
+              ] as const
+            ).map(([label, n, edge]) => (
+              <div key={label} className={cn("rounded-lg border border-border border-t-2 bg-card px-4 py-3 text-center", edge)}>
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="mt-0.5 text-2xl font-medium tabular-nums">
+                  {n}
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">{appointments.length ? `${Math.round((n / appointments.length) * 100)}%` : ""}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {shown.length ? (
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <Table>
+                <THead>
+                  <TR className="hover:bg-transparent">
+                    <TH>Patient</TH>
+                    <TH>Status</TH>
+                    <TH>Day</TH>
+                    <TH className="hidden md:table-cell">Doctor</TH>
+                    <TH className="hidden lg:table-cell">Room</TH>
+                    <TH className="hidden sm:table-cell">Type</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {shown.map((a) => {
+                    const start = new Date(a.startsAt);
+                    return (
+                      <TR key={a.id} className="cursor-pointer" onClick={() => setDetailId(a.id)}>
+                        <TD>
+                          <Link href={`/dashboard/patients/${a.patientId}`} onClick={(e) => e.stopPropagation()} className="font-medium text-accent hover:underline">
+                            {a.patient.fullName}
+                          </Link>
+                        </TD>
+                        <TD>
+                          <AppointmentStatusBadge status={a.status} awaitingSince={a.confirmationRequestedAt} />
+                        </TD>
+                        <TD className="whitespace-nowrap tabular-nums">
+                          {formatDateInTz(start, timezone, { day: "2-digit", month: "short", year: "numeric" })}
+                          <span className="block text-xs text-muted-foreground">
+                            {formatTimeInTz(start, timezone)} – {formatTimeInTz(new Date(a.endsAt), timezone)}
+                          </span>
+                        </TD>
+                        <TD className="hidden md:table-cell">{a.doctor ? <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{a.doctor.fullName}</span> : <span className="text-muted-foreground">—</span>}</TD>
+                        <TD className="hidden text-muted-foreground lg:table-cell">{a.room ?? "—"}</TD>
+                        <TD className="hidden sm:table-cell">
+                          <span className={cn("inline-block max-w-[16rem] truncate rounded px-1.5 py-0.5 align-middle text-xs font-medium", KIND_CHIP[a.kind])} dir="auto">
+                            {visitType(a)}
+                          </span>
+                        </TD>
+                      </TR>
+                    );
+                  })}
+                </TBody>
+              </Table>
+              {appointments.length >= 2000 ? <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">Showing the first 2,000 of the month. Choose a doctor to narrow it.</p> : null}
+            </div>
+          ) : (
+            <EmptyState title={appointments.length ? "Every status is hidden" : "Nothing booked this month"} hint={appointments.length ? "Press a colour above to bring its bookings back." : undefined} />
+          )}
+        </div>
       )}
+
+      {detail ? (
+        <Dialog open onOpenChange={(open) => (open ? undefined : setDetailId(null))}>
+          <DialogContent
+            title={detail.patient.fullName}
+            description={`${formatDateInTz(new Date(detail.startsAt), timezone, { weekday: "long", day: "2-digit", month: "short" })} · ${formatTimeInTz(new Date(detail.startsAt), timezone)} – ${formatTimeInTz(new Date(detail.endsAt), timezone)}`}
+          >
+            <BookingPanel
+              appointment={detail}
+              timezone={timezone}
+              now={now}
+              canWrite={canWrite}
+              pending={pendingId === detail.id}
+              onTransition={(status) => void transition(detail, status)}
+              onCancel={from(setCancelTarget)}
+              onNoShow={from(setNoShowTarget)}
+              onReschedule={from(setRescheduleTarget)}
+              onNotes={from(setNotesTarget)}
+              {...(canPay ? { onPay: from(setPayTarget) } : {})}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
       {newOpen ? (
         <NewAppointmentDialog
@@ -285,7 +467,8 @@ function Calendar({
           hours={hours}
           canOverride={canManage}
           defaultDate={anchorKey}
-          defaultDoctorId={doctorId}
+          defaultDoctorId={newSlot?.doctorId ?? doctorId}
+          {...(newSlot?.time ? { defaultTime: newSlot.time } : {})}
           onOpenChange={(open) => {
             if (!open) setNewOpen(false);
           }}
@@ -385,6 +568,110 @@ function Calendar({
             router.refresh();
           }}
         />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A booking opened from the calendar: what it is, with whom, where it stands, and the moves the
+ * visit allows now. The usual next step is the one green button; the rest sit beside it.
+ */
+function BookingPanel({
+  appointment: a,
+  timezone,
+  now,
+  canWrite,
+  pending,
+  onTransition,
+  onCancel,
+  onNoShow,
+  onReschedule,
+  onNotes,
+  onPay,
+}: {
+  appointment: AppointmentDTO;
+  timezone: string;
+  now: Date;
+  canWrite: boolean;
+  pending: boolean;
+  onTransition: (status: AppointmentStatus) => void;
+  onCancel: (a: AppointmentDTO) => void;
+  onNoShow: (a: AppointmentDTO) => void;
+  onReschedule: (a: AppointmentDTO) => void;
+  onNotes: (a: AppointmentDTO) => void;
+  onPay?: (a: AppointmentDTO) => void;
+}) {
+  const status = visualStatus(a, now);
+  const allowed = canWrite ? availableTransitions(a, now, timezone) : [];
+  const next = NEXT_STATUS[a.status];
+  const step = next && allowed.includes(next) ? next : null;
+  const others = allowed.filter((s) => s !== step && s !== "CANCELLED" && s !== "NO_SHOW");
+  const facts: [string, React.ReactNode][] = [
+    ["Type", <span key="t" className={cn("inline-block max-w-full truncate rounded px-1.5 py-0.5 align-middle text-xs font-medium", KIND_CHIP[a.kind])} dir="auto">{visitType(a)}</span>],
+    ["Doctor", a.doctor?.fullName ?? "No doctor assigned"],
+    ...(a.room ? ([["Room", a.room]] as [string, React.ReactNode][]) : []),
+    ...(a.cancelReason ? ([["Reason given", a.cancelReason]] as [string, React.ReactNode][]) : []),
+    ...(a.notes ? ([["Note", a.notes]] as [string, React.ReactNode][]) : []),
+    ...(a.patientBalance ? ([["Account", balanceWords(a.patientBalance)]] as [string, React.ReactNode][]) : []),
+  ];
+  return (
+    <div className="space-y-4">
+      <p className={cn("inline-flex h-7 items-center gap-2 rounded-md px-2.5 text-sm font-medium", STATUS_FILL[status])}>
+        <span className={cn("h-2 w-2 rounded-full bg-white/80")} aria-hidden="true" />
+        {status === "SCHEDULED" && a.confirmationRequestedAt ? "Awaiting patient" : VISUAL_LABEL[status]}
+      </p>
+      <dl className="divide-y divide-border border-y border-border">
+        {facts.map(([label, value]) => (
+          <div key={label} className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap items-center gap-2">
+        {step ? (
+          <Button type="button" variant="success" disabled={pending} onClick={() => onTransition(step)}>
+            {transitionLabel(a.status, step)}
+          </Button>
+        ) : null}
+        {others.map((s) => (
+          <Button key={s} type="button" variant="outline" disabled={pending} onClick={() => onTransition(s)}>
+            {transitionLabel(a.status, s)}
+          </Button>
+        ))}
+        {onPay ? (
+          <Button type="button" variant="success-outline" onClick={() => onPay(a)}>
+            Take a payment
+          </Button>
+        ) : null}
+        {canWrite && isReschedulable(a.status) ? (
+          <Button type="button" variant="outline" onClick={() => onReschedule(a)}>
+            Reschedule
+          </Button>
+        ) : null}
+        {canWrite ? (
+          <Button type="button" variant="outline" onClick={() => onNotes(a)}>
+            Notes{a.notesCount ? ` (${a.notesCount})` : ""}
+          </Button>
+        ) : null}
+        <Button asChild variant="outline">
+          <Link href={`/dashboard/patients/${a.patientId}`}>Patient record</Link>
+        </Button>
+      </div>
+      {allowed.includes("NO_SHOW") || allowed.includes("CANCELLED") ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          {allowed.includes("NO_SHOW") ? (
+            <Button type="button" variant="danger-outline" size="sm" onClick={() => onNoShow(a)}>
+              Did not come
+            </Button>
+          ) : null}
+          {allowed.includes("CANCELLED") ? (
+            <Button type="button" variant="danger-outline" size="sm" onClick={() => onCancel(a)}>
+              Cancel the appointment
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

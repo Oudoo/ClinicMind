@@ -12,7 +12,9 @@ import { clientIp, userAgent } from "@/lib/auth/request";
 import { getPatient, historyLists } from "@/modules/patients/service";
 import { auditHref } from "@/modules/audit/query";
 import { recordPatientView } from "@/modules/audit/views";
-import { ageFrom, formatCalendarDate, formatDate, formatTime, initials } from "@/lib/utils";
+import { ageFrom, cn, formatCalendarDate, formatDate, formatNumber, formatTime, initials } from "@/lib/utils";
+import { formatDateInTz, formatTimeInTz } from "@/lib/time";
+import { KIND_CHIP, STATUS_FILL, visitType } from "@/modules/appointments/status-colors";
 import { Badge, Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -101,6 +103,31 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     ? await Promise.all([patientBalances(db, ctx.tenantId, [patient.id]).then((b) => b.get(patient.id) ?? 0), getHousehold(ctx.tenantId, patient.id)])
     : [null, null];
   const timezone = await getTenantTimezone(ctx.tenantId);
+  // Every booking of the patient, newest first, for the summary cards and the Appointments tab.
+  const now = new Date();
+  const [bookings, paidByKind] = await Promise.all([
+    db.appointment.findMany({
+      where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null },
+      orderBy: { startsAt: "desc" },
+      take: 300,
+      select: { id: true, startsAt: true, endsAt: true, status: true, kind: true, reason: true, room: true, doctorId: true, cancelReason: true },
+    }),
+    seesAccounts ? db.payment.groupBy({ by: ["kind"], where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null }, _sum: { amount: true } }) : Promise.resolve([]),
+  ]);
+  const doctorIds = [...new Set(bookings.map((b) => b.doctorId).filter((d): d is string => Boolean(d)))];
+  const doctorNames = new Map(
+    (doctorIds.length ? await db.user.findMany({ where: { tenantId: ctx.tenantId, id: { in: doctorIds } }, select: { id: true, fullName: true, email: true } }) : []).map((u) => [u.id, u.fullName ?? u.email]),
+  );
+  const live = (st: string) => (LIVE_STATUSES as readonly string[]).includes(st);
+  const nextBooking = [...bookings].reverse().find((b) => b.startsAt.getTime() >= now.getTime() && live(b.status)) ?? null;
+  const prevBooking = bookings.find((b) => b.startsAt.getTime() < now.getTime() && b.status !== "CANCELLED" && b.status !== "WAITLISTED") ?? null;
+  const tally = {
+    open: bookings.filter((b) => live(b.status) || b.status === "WAITLISTED").length,
+    completed: bookings.filter((b) => b.status === "COMPLETED").length,
+    cancelled: bookings.filter((b) => b.status === "CANCELLED" || b.status === "NO_SHOW").length,
+  };
+  const totalPaid = paidByKind.reduce((sum, p) => sum + (p.kind === "REFUND" ? -(p._sum.amount ?? 0) : (p._sum.amount ?? 0)), 0);
+  const dayOf = (d: Date) => formatDateInTz(d, timezone, { day: "2-digit", month: "short", year: "numeric" });
   // The bookings ahead are on the "Next appointment" card; this list is only for what it cannot show
   // (more than four, or a booking that is not live, such as a waitlisted one).
   const upcoming = patient.upcomingAppointments;
@@ -156,6 +183,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-display text-[1.375rem] font-medium leading-7 tracking-[-0.02em]">{patient.fullName}</h1>
+                {patient.fileNumber ? (
+                  <span className="rounded-md border border-border px-1.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground" title="File number">
+                    #{patient.fileNumber}
+                  </span>
+                ) : null}
                 {archived ? (
                   <Badge className="gap-1">
                     <Archive className="h-3 w-3" aria-hidden="true" />
@@ -210,13 +242,47 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </div>
       </Card>
 
+      {/* The patient at a glance: the account, the appointment before and the one ahead, what was paid, the count of visits. */}
+      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="patient-summary">
+        {seesAccounts && balance !== null ? (
+          <div className={cn("rounded-lg border px-4 py-3", balance > 0 ? "border-danger/30 bg-danger/5" : "border-success/30 bg-success/5")}>
+            <dt className="text-sm text-muted-foreground">{balance > 0 ? "Remaining to pay" : balance < 0 ? "In credit" : "Account"}</dt>
+            <dd className="mt-1 text-xl font-medium tabular-nums">
+              {balance === 0 ? "Settled" : `${formatNumber(Math.abs(balance))} EGP`}
+            </dd>
+          </div>
+        ) : null}
+        <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
+          <dt className="text-sm text-muted-foreground">Previous and next appointment</dt>
+          <dd className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-medium">
+            <span className={cn("inline-flex h-6 items-center rounded-md px-2", prevBooking ? STATUS_FILL[prevBooking.status] : "bg-muted text-muted-foreground")}>← {prevBooking ? dayOf(prevBooking.startsAt) : "None"}</span>
+            <span className={cn("inline-flex h-6 items-center rounded-md px-2", nextBooking ? STATUS_FILL[nextBooking.status] : "bg-muted text-muted-foreground")}>→ {nextBooking ? dayOf(nextBooking.startsAt) : "None booked"}</span>
+          </dd>
+        </div>
+        {seesAccounts ? (
+          <div className="rounded-lg border border-accent/25 bg-accent-muted px-4 py-3">
+            <dt className="text-sm text-muted-foreground">Total payments</dt>
+            <dd className="mt-1 text-xl font-medium tabular-nums">{formatNumber(totalPaid)} EGP</dd>
+          </div>
+        ) : null}
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <dt className="text-sm text-muted-foreground">Appointments</dt>
+          <dd className="mt-1 flex items-baseline gap-3 text-sm tabular-nums">
+            <span><span className="text-xl font-medium">{tally.open}</span> open</span>
+            <span><span className="text-xl font-medium">{tally.completed}</span> completed</span>
+            <span><span className="text-xl font-medium">{tally.cancelled}</span> cancelled</span>
+          </dd>
+        </div>
+      </dl>
+
       <Tabs
         defaultValue={
-          asked === "account" && seesAccounts ? "account" : asked === "timeline" || asked === "visits" || asked === "documents" || asked === "procedures" ? asked : "overview"
+          asked === "account" && seesAccounts ? "account" : asked === "timeline" || asked === "visits" || asked === "documents" || asked === "procedures" || asked === "appointments" ? asked : "overview"
         }
       >
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="appointments">Appointments</TabsTrigger>
           <TabsTrigger value="timeline">Timeline</TabsTrigger>
           <TabsTrigger value="visits">Visits &amp; consultations</TabsTrigger>
           <TabsTrigger value="procedures">Procedures &amp; payments</TabsTrigger>
@@ -335,6 +401,71 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               <PatientLeadCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
               <PatientIntakeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
             </div>
+          </div>
+        </TabsContent>
+
+        {/* Every booking the patient ever had, newest first, each in its status colour. */}
+        <TabsContent value="appointments">
+          <div className="space-y-3">
+            <dl className="grid grid-cols-3 gap-3">
+              {(
+                [
+                  ["Open", tally.open, "border-t-st-open"],
+                  ["Completed", tally.completed, "border-t-st-completed"],
+                  ["Cancelled or no show", tally.cancelled, "border-t-st-cancelled"],
+                ] as const
+              ).map(([label, n, edge]) => (
+                <div key={label} className={cn("rounded-lg border border-border border-t-2 bg-card px-4 py-3 text-center", edge)}>
+                  <dt className="text-sm text-muted-foreground">{label}</dt>
+                  <dd className="mt-0.5 text-2xl font-medium tabular-nums">
+                    {n}
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">{bookings.length ? `${Math.round((n / bookings.length) * 100)}%` : ""}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {bookings.length ? (
+              <Card className="overflow-hidden p-0">
+                <Table>
+                  <THead>
+                    <TR className="hover:bg-transparent">
+                      <TH>Day</TH>
+                      <TH>Status</TH>
+                      <TH className="hidden sm:table-cell">Doctor</TH>
+                      <TH className="hidden lg:table-cell">Room</TH>
+                      <TH>Type</TH>
+                    </TR>
+                  </THead>
+                  <TBody>
+                    {bookings.map((b) => (
+                      <TR key={b.id}>
+                        <TD className="whitespace-nowrap tabular-nums">
+                          {dayOf(b.startsAt)}
+                          <span className="block text-xs text-muted-foreground">
+                            {formatTimeInTz(b.startsAt, timezone)} – {formatTimeInTz(b.endsAt, timezone)}
+                          </span>
+                        </TD>
+                        <TD>
+                          <AppointmentStatusBadge status={b.status} />
+                          {b.cancelReason ? <span className="mt-0.5 block max-w-[14rem] truncate text-xs text-muted-foreground" title={b.cancelReason}>{b.cancelReason}</span> : null}
+                        </TD>
+                        <TD className="hidden sm:table-cell">
+                          {b.doctorId && doctorNames.get(b.doctorId) ? <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{doctorNames.get(b.doctorId)}</span> : <span className="text-muted-foreground">—</span>}
+                        </TD>
+                        <TD className="hidden text-muted-foreground lg:table-cell">{b.room ?? "—"}</TD>
+                        <TD>
+                          <span className={cn("inline-block max-w-[16rem] truncate rounded px-1.5 py-0.5 align-middle text-xs font-medium", KIND_CHIP[b.kind])} dir="auto">
+                            {visitType(b)}
+                          </span>
+                        </TD>
+                      </TR>
+                    ))}
+                  </TBody>
+                </Table>
+              </Card>
+            ) : (
+              <EmptyState title="No appointment yet" hint="Bookings made for this patient appear here." />
+            )}
           </div>
         </TabsContent>
 

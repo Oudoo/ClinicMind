@@ -64,8 +64,8 @@ interface NavItem {
 
 /** What everyone opens every day: always in view, above the groups. */
 const PRIMARY: NavItem[] = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/dashboard/appointments", label: "Appointments", icon: CalendarDays },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard/appointments", label: "Calendar", icon: CalendarDays },
   { href: "/dashboard/patients", label: "Patients", icon: Users },
   { href: "/dashboard/reports", label: "Reports", icon: ChartColumn, permission: "reports:read" },
 ];
@@ -210,7 +210,7 @@ export function DashboardShell({
     .map((n) => ({ n, length: Math.max(0, ...[n.href, ...(n.also ?? [])].filter((href) => isActive(pathname, href)).map((href) => href.length)) }))
     .filter((m) => m.length > 0)
     .sort((a, b) => b.length - a.length)[0]?.n;
-  const title = current?.label ?? PAGE_TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Overview";
+  const title = current?.label ?? PAGE_TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Dashboard";
   const [open, setOpen] = useState(false);
 
   // The groups someone opened or closed, kept in the browser. Read after the page is on screen,
@@ -277,18 +277,18 @@ export function DashboardShell({
         aria-current={active ? "page" : undefined}
         onClick={() => setOpen(false)}
         className={cn(
-          "flex min-h-11 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors lg:min-h-8",
-          active ? "bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(26,32,44,0.08)] ring-1 ring-border" : "text-foreground/75 hover:bg-card/60 hover:text-foreground",
+          "flex min-h-11 items-center gap-3 rounded-md px-3 text-[0.9375rem] transition-colors lg:min-h-10",
+          active ? "bg-card font-medium text-foreground" : "text-foreground/85 hover:bg-muted hover:text-foreground",
         )}
       >
-        <Icon className={cn("h-4 w-4 shrink-0", active ? "text-accent" : "text-muted-foreground")} aria-hidden="true" />
+        <Icon className={cn("h-[1.125rem] w-[1.125rem] shrink-0", active ? "text-accent" : "text-muted-foreground")} aria-hidden="true" />
         <span className="truncate">{item.label}</span>
       </Link>
     );
   };
 
   const nav = (
-    <nav className="thin-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3" aria-label="Main">
+    <nav className="thin-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-20 pt-3" aria-label="Main">
       <div className="space-y-0.5">{primary.map(link)}</div>
       {groups.map((group) => {
         const holdsCurrent = Boolean(current && group.items.includes(current));
@@ -301,7 +301,7 @@ export function DashboardShell({
               aria-expanded={expanded}
               aria-controls={id}
               onClick={() => toggleGroup(group.key, !expanded)}
-              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground lg:min-h-7"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground lg:min-h-8"
             >
               <span className="flex items-center gap-1.5">
                 {group.label}
@@ -336,7 +336,7 @@ export function DashboardShell({
 
   return (
     <div className="flex min-h-screen bg-background">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-sidebar lg:flex">
+      <aside className="cm-navy sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-sidebar lg:flex">
         {brand}
         {nav}
       </aside>
@@ -344,7 +344,7 @@ export function DashboardShell({
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-charcoal-slate/40 lg:hidden" />
-          <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar shadow-xl focus:outline-none lg:hidden">
+          <DialogPrimitive.Content className="cm-navy fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar shadow-xl focus:outline-none lg:hidden">
             <DialogPrimitive.Title className="sr-only">Navigation</DialogPrimitive.Title>
             <div className="flex shrink-0 items-center justify-between pr-2">
               {brand}
@@ -357,7 +357,7 @@ export function DashboardShell({
         </DialogPrimitive.Portal>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background px-4 sm:px-6">
+          <header className="cm-navy sticky top-0 z-30 flex h-14 items-center justify-between gap-3 bg-sidebar px-4 sm:px-6">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <DialogPrimitive.Trigger asChild>
                 <button className="-ml-1.5 rounded-md p-2.5 text-muted-foreground hover:bg-muted lg:hidden" aria-label="Open navigation">
