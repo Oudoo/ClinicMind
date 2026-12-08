@@ -3,9 +3,10 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { handleApiError, ok, unauthorized } from "@/lib/api";
-import { assertCan } from "@/lib/auth/rbac";
+import { assertCan, canGrantClinicianMark } from "@/lib/auth/rbac";
 import { getActingContext } from "@/lib/auth/session";
 import { clientIp, crossOriginRejected, isSameOrigin } from "@/lib/auth/request";
+import { delegationCeiling } from "../_lib/refusals";
 
 export const dynamic = "force-dynamic";
 
@@ -17,8 +18,10 @@ const UserUpdateInput = z.object({
 /**
  * `PATCH /api/users/[id]` `{ isClinician }` — the clinic owner marks a staff
  * member as a clinician or not (users:manage). Nobody changes their own mark,
- * so a non-clinician administrator cannot grant themselves the right to sign;
- * another owner or the platform administrator does it. Audited.
+ * so a non-clinician administrator cannot grant themselves the right to sign.
+ * On a doctor or a nurse any user manager sets the mark; on any other role
+ * only an actor who is a clinician themselves (403 `delegation_ceiling`).
+ * Taking a mark away is open to every user manager. Audited.
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -43,6 +46,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (before.role === "SUPER_ADMIN" && ctx.role !== "SUPER_ADMIN") {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
     }
+    if (input.isClinician && !before.isClinician && !canGrantClinicianMark(ctx, before.role)) return delegationCeiling();
 
     const user = await db.user.update({
       where: { id: before.id },
