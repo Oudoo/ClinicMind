@@ -81,7 +81,8 @@ test.describe("signed-in clinic owner", () => {
     });
     for (const [label, pattern] of [
       ["Patients", /patient/i],
-      ["Calendar", /appointment|calendar/i],
+      // The calendar is headed by the day it shows.
+      ["Calendar", /\d{4}/],
       ["Consultations", /consultation/i],
       ["Lab work", /lab work/i],
       ["Conversations", /conversation/i],
