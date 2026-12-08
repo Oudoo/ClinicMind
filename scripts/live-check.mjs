@@ -59,6 +59,12 @@ for (const email of ACCOUNTS) {
     await context.close();
     continue;
   }
+  // The last full document the server sent: the sign-in redirect lands on the dashboard as a new
+  // document, and a hydration error there would otherwise go unreported.
+  let lastDocument = "";
+  page.on("response", (r) => {
+    if (r.request().resourceType() === "document" && r.status() < 400) r.text().then((t) => (lastDocument = t)).catch(() => {});
+  });
   await emailField.fill(email);
   await page.getByLabel(/password/i).fill(PASSWORD);
   await page.getByRole("button", { name: /sign in/i }).click();
@@ -71,23 +77,44 @@ for (const email of ACCOUNTS) {
     await context.close();
     continue;
   }
-  await page.waitForLoadState("networkidle").catch(() => {});
 
+  // Like the e2e suite: open the closed menu groups straight away, as a person would, without
+  // waiting for the page's scripts. A click before they run does nothing and is tried again.
   const menu = page.locator('nav[aria-label="Main"]');
-  await menu.first().waitFor({ state: "attached", timeout: 20_000 }).catch(() => {});
-  let paths = [new URL(page.url()).pathname];
+  const closed = menu.locator('button[aria-expanded="false"]');
+  for (let i = 0; i < 20 && (await closed.count()); i += 1) await closed.first().click({ timeout: 5_000 }).catch(() => {});
+  await page.waitForLoadState("load").catch(() => {});
+  await page.waitForTimeout(1_000);
+  const landing = new URL(page.url()).pathname;
+  if (errors.length) {
+    failures += 1;
+    console.log(`\n${email}: FAIL while signing in and landing on ${landing}`);
+    for (const e of errors) console.log(`       ${e}`);
+    if (lastDocument) {
+      const diff = firstDifference(tokens(lastDocument), tokens(await page.evaluate(() => document.documentElement.outerHTML)));
+      if (diff) {
+        console.log(`       first difference at token ${diff.at}`);
+        console.log("       server sent:");
+        for (const l of diff.server) console.log(`         ${l}`);
+        console.log("       browser has:");
+        for (const l of diff.client) console.log(`         ${l}`);
+      } else console.log("       no difference found in the markup (scripts, styles and comments ignored)");
+    }
+    errors.length = 0;
+  }
+
+  let paths = [landing];
   if (await menu.count()) {
-    for (const b of await menu.locator('button[aria-expanded="false"]').all()) await b.click();
     paths = [...new Set(await menu.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? "").filter((h) => h.startsWith("/"))))];
   } else {
-    console.log(`\n${email}: no main menu on ${page.url().replace(BASE, "")}; page says: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);
+    console.log(`\n${email}: no main menu on ${landing}; page says: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300)}`);
   }
   console.log(`\n${email}: ${paths.length} pages`);
 
   for (const path of paths) {
     const before = errors.length;
-    const response = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" }).catch(() => null);
-    await page.waitForTimeout(700);
+    const response = await page.goto(`${BASE}${path}`).catch(() => null);
+    await page.waitForTimeout(1_200);
     const sent = response ? await response.text().catch(() => "") : "";
     const fresh = errors.slice(before);
     const errorPage = await page.getByText("This page could not be shown").count();
