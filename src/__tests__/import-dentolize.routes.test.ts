@@ -15,7 +15,10 @@ import { sendAppointmentReminders } from "@/modules/appointments/reminders";
 import { importDentolize, insertAppointment } from "@/modules/import/dentolize-import";
 import type { ImportSummary } from "@/modules/import/types";
 import { sheetFromGrid, type Cell } from "@/modules/import/xlsx";
-import { createTenant, createUser, dbTestsEnabled, deleteTenants, request, sessionCookieFor } from "@/test/db";
+import { createTenant, createUser, dbTestsEnabled, deleteTenants, request, runAsSystem, sessionCookieFor } from "@/test/db";
+
+// The reminder job is called directly below, as the scheduler calls it: across clinics.
+runAsSystem();
 
 /** A date cell: the clinic's wall clock, as Dentolize exports it. */
 const wall = (y: number, m: number, d: number, h = 0, min = 0) => new Date(Date.UTC(y, m - 1, d, h, min));
