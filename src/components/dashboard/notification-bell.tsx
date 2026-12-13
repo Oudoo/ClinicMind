@@ -15,6 +15,8 @@ import {
   PREFERENCES_CHANGED_EVENT,
 } from "@/components/clinicmind/notification-shared";
 import { KIND_LABELS, safeNotificationHref, type NotificationDTO } from "@/modules/notifications/kinds";
+import { isHiddenPath } from "@/modules/clinic-modules/registry";
+import { useHiddenModules } from "./hidden-modules";
 
 /**
  * The bell in the dashboard header: unread count, the latest notifications and
@@ -45,6 +47,8 @@ export function NotificationBell() {
   const pathname = usePathname() ?? "";
   const quiet = pathname.startsWith("/platform");
   const router = useRouter();
+  const { hidden } = useHiddenModules();
+  const isOff = useCallback((href: string) => isHiddenPath(href, hidden), [hidden]);
   const { toast } = useToast();
 
   const [unread, setUnread] = useState(0);
@@ -74,7 +78,8 @@ export function NotificationBell() {
 
   const openNotification = useCallback(
     async (n: NotificationDTO) => {
-      const href = safeNotificationHref(n.href);
+      const safe = safeNotificationHref(n.href);
+      const href = safe && !isOff(safe) ? safe : null;
       if (!n.readAt) {
         setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? prev);
         setUnread((u) => Math.max(0, u - 1));
@@ -85,7 +90,7 @@ export function NotificationBell() {
       setOpen(false);
       if (href) router.push(href);
     },
-    [router],
+    [router, isOff],
   );
 
   const announce = useCallback(

@@ -23,6 +23,8 @@ import { ServicesSection } from "@/components/clinicmind/services-section";
 import { PayRulesEditor } from "@/components/clinicmind/doctor-pay-actions";
 import { payDoctors } from "@/modules/finance/doctor-pay";
 import { DataImport } from "@/components/clinicmind/data-import";
+import { ModulesSettings } from "@/components/clinicmind/modules-settings";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 
 // A disabled account is neither late nor refused: a grey pill on a greyed row.
 const STATUS_TONE: Record<string, "default" | "success" | "warning" | "danger"> = {
@@ -71,7 +73,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
-      <SectionTitle title="Settings" description="Your clinic's branding, team, services and prices, pay rules, messages and integrations, one section at a time." />
+      <SectionTitle title="Settings" description="Your clinic's branding, modules, team, services and prices, pay rules, messages and integrations, one section at a time." />
       <SettingsTabs tabs={tabs} active={tab} />
 
       {tab === "branding" ? (
@@ -98,6 +100,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </Card>
         </div>
       ) : null}
+
+      {tab === "modules" ? <ModulesSettings hidden={await readHiddenModules(ctx.tenantId)} canEdit={can(ctx.role, "tenant:manage")} /> : null}
 
       {tab === "domain" ? (
         <div className="max-w-2xl">

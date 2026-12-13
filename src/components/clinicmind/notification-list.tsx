@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import { KIND_LABELS, NOTIFICATION_KINDS, safeNotificationHref, type NotificationDTO } from "@/modules/notifications/kinds";
 import type { NotificationKind } from "@prisma/client";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 import {
   emitNotificationsChanged,
   groupByDay,
@@ -56,6 +57,7 @@ export function NotificationList({
   unread: number;
 }) {
   const router = useRouter();
+  const { isOff } = useHiddenModules();
   const { toast } = useToast();
   const [items, setItems] = useState<NotificationDTO[]>(initial);
   const [unread, setUnread] = useState(initialUnread);
@@ -225,7 +227,9 @@ export function NotificationList({
               <h3 className="data-label mb-2">{group.label}</h3>
               <ul className="divide-y divide-border rounded-lg border border-border bg-card">
                 {group.items.map((n) => {
-                  const href = safeNotificationHref(n.href);
+                  // A notification that leads into a module the clinic switched off is still read here, without its link.
+                  const safe = safeNotificationHref(n.href);
+                  const href = safe && !isOff(safe) ? safe : null;
                   return (
                     <li
                       key={n.id}

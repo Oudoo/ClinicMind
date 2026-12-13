@@ -5,6 +5,8 @@ import { dateKeyInTz, endOfDayInTz, formatDateInTz, formatDateTimeInTz, formatTi
 import { countDepositsToCollect, DEPOSITS_HREF } from "@/modules/appointments/deposits";
 import { getTenantTimezone, WAITING_LIST_HREF } from "@/modules/appointments/service";
 import { lowStockCounts } from "@/modules/inventory/service";
+import { isHiddenPath } from "@/modules/clinic-modules/registry";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 
 /**
  * "Needs attention now": the handful of counts a person should act on before
@@ -286,9 +288,13 @@ export async function getAttentionSummary(
     }
   }
 
+  // A line that leads to a module the clinic switched off is not shown: there is nowhere to act on it.
+  const hidden = await readHiddenModules(tenantId);
+  const open = hidden.length ? items.filter((item) => !isHiddenPath(item.href, hidden)) : items;
+
   return {
-    items: items.slice(0, 8),
-    total: items.reduce((sum, i) => sum + i.count, 0),
+    items: open.slice(0, 8),
+    total: open.reduce((sum, i) => sum + i.count, 0),
     timezone,
     generatedAt: now.toISOString(),
   };

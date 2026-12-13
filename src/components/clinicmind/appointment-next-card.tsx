@@ -37,6 +37,7 @@ import { describeApiError, describeConfirmation, shortDayLabel } from "./appoint
 import { AppointmentStatusBadge } from "./appointment-status";
 import { BalanceChip } from "./patient-balance";
 import { balanceWords } from "@/modules/finance/ledger-copy";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 
 /** The card asks the server for a fresh answer this often (while the tab is visible). */
 export const REFRESH_MS = 30_000;
@@ -89,6 +90,8 @@ export interface NextAppointmentCardProps {
  */
 export function NextAppointmentCard({ initial, timezone, variant, patientId, patientName, canWrite, canConsult, canManage, userId }: NextAppointmentCardProps) {
   const router = useRouter();
+  const { isOff } = useHiddenModules();
+  const consultationsOff = isOff("/dashboard/consultations");
   const { toast } = useToast();
   const [data, setData] = useState<NextAppointmentDTO>(initial);
   // Server minus client clock, measured once on mount and after every refresh.
@@ -154,7 +157,8 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
   }
 
   function startConsultation(a: AppointmentDTO) {
-    void transition(a, "IN_PROGRESS", () => router.push(`/dashboard/consultations?appointmentId=${encodeURIComponent(a.id)}`));
+    // A clinic that switched Consultations off still starts the visit; there is no recording page to open.
+    void transition(a, "IN_PROGRESS", consultationsOff ? undefined : () => router.push(`/dashboard/consultations?appointmentId=${encodeURIComponent(a.id)}`));
   }
 
   function afterDialog(message: string, description?: string | null, tone: "success" | "info" = "success") {
@@ -334,7 +338,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
             <p className="mt-3 text-sm text-muted-foreground">
               <span className="text-foreground">{a.reason ?? "No reason given"}</span> · {KIND_LABEL[a.kind]} · {a.doctor?.fullName ?? "No doctor"}
             </p>
-            {data.recalls?.length ? (
+            {data.recalls?.length && !isOff("/dashboard/recalls") ? (
               <div className="mt-3">
                 <VisitRecalls recalls={data.recalls} patientId={a.patientId} />
               </div>
@@ -359,7 +363,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
                 {stepLater.message}
               </p>
             ) : null}
-            {a.status === "IN_PROGRESS" && canConsult ? (
+            {a.status === "IN_PROGRESS" && canConsult && !consultationsOff ? (
               <Button asChild variant="outline">
                 <Link href={`/dashboard/consultations?appointmentId=${encodeURIComponent(a.id)}`}>
                   <Play />

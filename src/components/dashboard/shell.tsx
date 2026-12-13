@@ -41,6 +41,8 @@ import {
 import { BRAND } from "@/lib/brand";
 import { onAuthChange } from "@/lib/auth/browser-session";
 import { can, type Permission } from "@/lib/auth/rbac";
+import { HiddenModulesProvider } from "./hidden-modules";
+import { isHiddenPath, moduleOfPath } from "@/modules/clinic-modules/registry";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -180,6 +182,8 @@ function parseGroups(raw: string): Partial<Record<GroupKey, boolean>> {
   }
 }
 
+const NO_MODULES: string[] = [];
+
 /**
  * The ClinicMind application shell: the navigation rail (a drawer on small screens) with the
  * three everyday pages on top and the rest in groups ordered for the role, and a top bar with
@@ -191,6 +195,8 @@ export function DashboardShell({
   productName = BRAND.productName,
   logoUrl,
   platform = false,
+  hiddenModules: hiddenAtRender = NO_MODULES,
+  canManageModules = false,
   user,
 }: {
   children: React.ReactNode;
@@ -199,12 +205,50 @@ export function DashboardShell({
   logoUrl?: string | null;
   /** Adds the platform console entry; only for users holding `platform:manage`. */
   platform?: boolean;
+  /** Modules the clinic switched off (Settings, Modules): their menu entries and pages are not shown. */
+  hiddenModules?: string[];
+  /** May switch modules back on (shown the way to Settings on a closed page). */
+  canManageModules?: boolean;
   user: ShellUser;
 }) {
   const pathname = usePathname() ?? "/dashboard";
   const router = useRouter();
   const role = user.role as UserRole;
-  const allowed = (n: NavItem) => (!n.permission || can(role, n.permission)) && (!n.roles || n.roles.includes(role)) && (!n.clinician || user.isClinician);
+  // The menu is drawn once and kept while pages change, so the choice of modules is read again now and
+  // then (at most once a minute, when a page opens): what the owner hides reaches everyone without a reload.
+  const [hiddenModules, setHiddenModules] = useState(hiddenAtRender);
+  // Compared by what is in the list, not by the list itself: a layout that passes none gets a new empty one each time.
+  const renderedKey = hiddenAtRender.join(",");
+  const [renderedWith, setRenderedWith] = useState(renderedKey);
+  if (renderedWith !== renderedKey) {
+    setRenderedWith(renderedKey);
+    setHiddenModules(hiddenAtRender);
+  }
+  const modulesReadAt = useRef(0);
+  useEffect(() => {
+    if (modulesReadAt.current === 0) {
+      modulesReadAt.current = Date.now();
+      return;
+    }
+    if (Date.now() - modulesReadAt.current < 60_000) return;
+    modulesReadAt.current = Date.now();
+    let live = true;
+    fetch("/api/tenant/modules", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { hidden?: unknown } | null) => {
+        if (!live || !json || !Array.isArray(json.hidden)) return;
+        const next = json.hidden.filter((k): k is string => typeof k === "string");
+        setHiddenModules((now) => (now.length === next.length && now.every((k, i) => k === next[i]) ? now : next));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [pathname]);
+  const allowed = (n: NavItem) =>
+    (!n.permission || can(role, n.permission)) && (!n.roles || n.roles.includes(role)) && (!n.clinician || user.isClinician) && !isHiddenPath(n.href, hiddenModules);
+  // The page itself belongs to a module the clinic switched off: say so instead of showing it.
+  const closed = isHiddenPath(pathname, hiddenModules) ? moduleOfPath(pathname) : null;
   const primary = [...(platform ? [PLATFORM_NAV] : []), ...PRIMARY.filter(allowed)];
   const plan = navPlan(role, user.isClinician);
   const groups = plan.order.map((key) => ({ key, label: GROUPS[key].label, items: GROUPS[key].items.filter(allowed) })).filter((g) => g.items.length > 0);
@@ -344,6 +388,7 @@ export function DashboardShell({
   );
 
   return (
+    <HiddenModulesProvider value={hiddenModules}>
     <div className="flex min-h-screen bg-background">
       <aside className="cm-navy sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-sidebar lg:flex">
         {brand}
@@ -429,11 +474,36 @@ export function DashboardShell({
               <UserMenu user={user} />
             </div>
           </header>
-          <main className="flex-1 p-4 sm:p-6">{children}</main>
+          <main className="flex-1 p-4 sm:p-6">
+            {closed ? (
+              <div className="mx-auto mt-10 max-w-md rounded-lg border border-border bg-card p-6 text-center" data-testid="module-off">
+                <h2 className="font-display text-lg font-medium">{closed.label} is switched off</h2>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  This clinic does not use this module. {canManageModules ? "Switch it back on in Settings, Modules." : "The clinic owner can switch it back on in Settings."}
+                </p>
+                <div className="mt-4 flex justify-center gap-2">
+                  <Link href="/dashboard" className={buttonVariants({ variant: "outline" })}>
+                    Back to the dashboard
+                  </Link>
+                  {canManageModules ? (
+                    <Link href="/dashboard/settings?tab=modules" className={buttonVariants({ variant: "primary" })}>
+                      Open Modules
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              children
+            )}
+          </main>
         </div>
       </DialogPrimitive.Root>
       {/* The clinic's AI, for clinicians, at the bottom left of every screen. */}
-      <AssistantDock chat={can(role, "ai:assistant") && user.isClinician} evidence={can(role, "evidence:read") && user.isClinician} />
+      <AssistantDock
+        chat={can(role, "ai:assistant") && user.isClinician && !hiddenModules.includes("assistant")}
+        evidence={can(role, "evidence:read") && user.isClinician && !hiddenModules.includes("evidence")}
+      />
     </div>
+    </HiddenModulesProvider>
   );
 }

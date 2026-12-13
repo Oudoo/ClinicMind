@@ -9,12 +9,13 @@ import { cn } from "@/lib/utils";
  * the browser's back button works. The audit log has its own route (its
  * filters and pages are links too) and shows these tabs above it.
  */
-export const SETTINGS_TABS = ["branding", "domain", "team", "services", "packages", "pay", "notifications", "messaging", "reminders", "discounts", "import", "embed", "audit"] as const;
+export const SETTINGS_TABS = ["branding", "domain", "modules", "team", "services", "packages", "pay", "notifications", "messaging", "reminders", "discounts", "import", "embed", "audit"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 const LABEL: Record<SettingsTab, string> = {
   branding: "Branding",
   domain: "Custom domain",
+  modules: "Modules",
   team: "Team",
   services: "Services",
   packages: "Packages",
@@ -38,9 +39,10 @@ export function settingsTabsFor(role: UserRole, hasUser: boolean): SettingsTab[]
       case "packages":
         // Everyone who books or bills looks prices up; the owner edits them.
         return can(role, "patients:write") || can(role, "payments:write");
+      case "modules":
       case "pay":
       case "import":
-        // The owner's: pay rules, and bringing records across from another system.
+        // The owner's: which modules the clinic uses, pay rules, and bringing records across from another system.
         return can(role, "tenant:manage");
       case "notifications":
         return hasUser;
