@@ -2,6 +2,9 @@ import { addDays, dateKeyInTz, formatTimeInTz, startOfDayInTz, zonedParts, zoned
 import { parseHHMM } from "./slots";
 import {
   allowedTransitions,
+  isCorrection,
+  LIVE_STATUSES,
+  statusChoices,
   SLOT_STEP_MINUTES,
   type AppointmentStatus,
   type WorkingHours,
@@ -44,7 +47,7 @@ export function clinicDayLabel(date: Date, timeZone: string): string {
 
 // ── Transitions ──────────────────────────────────────────────────────────────
 
-export type TransitionTimeCode = "too_early" | "not_today";
+export type TransitionTimeCode = "too_early" | "not_today" | "has_work";
 
 export interface TransitionTimeBlock {
   code: TransitionTimeCode;
@@ -84,11 +87,17 @@ export function transitionTimeBlock(a: TimedAppointment, to: AppointmentStatus, 
     dateKeyInTz(start, timeZone) === dateKeyInTz(now, timeZone)
       ? formatTimeInTz(start, timeZone)
       : `${clinicDayLabel(start, timeZone)} ${formatTimeInTz(start, timeZone)}`;
+  // A step back puts the visit among the live ones again: not once its day is over. A past visit
+  // marked wrongly is corrected between Completed and No show, which hold no slot open.
+  if (isCorrection(a.status, to) && (LIVE_STATUSES as readonly AppointmentStatus[]).includes(to) && dateKeyInTz(start, timeZone) < dateKeyInTz(now, timeZone)) {
+    return { code: "not_today", message: `A visit can be taken back a step only until the end of its day (${clinicDayLabel(start, timeZone)}).` };
+  }
   switch (to) {
     case "NO_SHOW":
       return started ? null : { code: "too_early", message: `A no-show can only be marked once the appointment has started (${at()}).` };
     case "CHECKED_IN":
-      return checkInWindow(start, end, now, timeZone, "Check-in");
+      // Taking a started visit back to "checked in" is a correction: any time on its day.
+      return a.status === "IN_PROGRESS" ? null : checkInWindow(start, end, now, timeZone, "Check-in");
     case "SCHEDULED":
       // Re-booking a no-show into its own (past) slot is for a patient who turned up late.
       return a.status === "NO_SHOW" ? checkInWindow(start, end, now, timeZone, "Re-booking a no-show into its slot") : null;
@@ -103,7 +112,7 @@ export function transitionTimeBlock(a: TimedAppointment, to: AppointmentStatus, 
   }
 }
 
-/** The moves the state machine allows from the current status that the clock also allows right now. */
+/** The usual next steps from the current status that the clock also allows right now. */
 export function availableTransitions(a: TimedAppointment, now: Date, timeZone: string): AppointmentStatus[] {
   return allowedTransitions(a.status).filter((to) => !transitionTimeBlock(a, to, now, timeZone));
 }
@@ -127,6 +136,18 @@ export function nextStep(a: TimedAppointment, now: Date, timeZone: string): Appo
   if (missed) return ready.includes("NO_SHOW") ? "NO_SHOW" : null;
   const next = ONE_STEP_ON[a.status];
   return next && ready.includes(next) ? next : null;
+}
+
+/**
+ * Every status the "Change status" form offers for `a` now: the usual steps and the corrections,
+ * each with the reason the clock refuses it (shown beside the choice, which stays disabled).
+ */
+export function statusOptions(a: TimedAppointment, now: Date, timeZone: string): { status: AppointmentStatus; correction: boolean; blocked: string | null }[] {
+  return statusChoices(a.status).map((status) => ({
+    status,
+    correction: isCorrection(a.status, status),
+    blocked: transitionTimeBlock(a, status, now, timeZone)?.message ?? null,
+  }));
 }
 
 // ── Bookings ─────────────────────────────────────────────────────────────────

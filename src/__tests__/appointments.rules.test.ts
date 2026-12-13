@@ -16,9 +16,10 @@ import {
   isInThePast,
   nextOpenStart,
   PAST_GRACE_MINUTES,
+  statusOptions,
   transitionTimeBlock,
 } from "@/modules/appointments/rules";
-import { DEFAULT_WORKING_HOURS, type AppointmentStatus } from "@/modules/appointments/transitions";
+import { canTransition, DEFAULT_WORKING_HOURS, isCorrection, type AppointmentStatus } from "@/modules/appointments/transitions";
 
 const TZ = "Africa/Cairo";
 const MIN = 60_000;
@@ -32,6 +33,38 @@ const MON = "2030-01-14";
 const at = (date: string, time: string) => new Date(`${date}T${time}:00+02:00`);
 
 const appt = (status: AppointmentStatus, date: string, from: string, to: string) => ({ status, startsAt: at(date, from), endsAt: at(date, to) });
+
+describe("status corrections", () => {
+  it("offers the usual steps and the corrections, and says which is which", () => {
+    const done = appt("COMPLETED", SUN, "14:00", "14:30");
+    expect(statusOptions(done, at(SUN, "15:00"), TZ)).toEqual([
+      { status: "IN_PROGRESS", correction: true, blocked: null },
+      { status: "NO_SHOW", correction: true, blocked: null },
+    ]);
+    const open = statusOptions(appt("SCHEDULED", SUN, "14:00", "14:30"), at(SUN, "13:00"), TZ);
+    expect(open.map((o) => o.status)).toEqual(["CONFIRMED", "CHECKED_IN", "CANCELLED", "NO_SHOW", "COMPLETED"]);
+    expect(open.find((o) => o.status === "COMPLETED")).toMatchObject({ correction: true, blocked: expect.stringContaining("before its start time") });
+    expect(statusOptions(appt("CANCELLED", SUN, "14:00", "14:30"), at(SUN, "15:00"), TZ)).toEqual([]);
+    expect(canTransition("COMPLETED", "CANCELLED")).toBe(false);
+    expect(canTransition("SCHEDULED", "IN_PROGRESS")).toBe(false);
+    expect(isCorrection("SCHEDULED", "CONFIRMED")).toBe(false);
+  });
+
+  it("takes a visit back a step only on its own day; a past visit moves between completed and no-show", () => {
+    const done = appt("COMPLETED", SUN, "14:00", "14:30");
+    expect(transitionTimeBlock(done, "IN_PROGRESS", at(SUN, "23:00"), TZ)).toBeNull();
+    expect(transitionTimeBlock(done, "IN_PROGRESS", at(MON, "09:00"), TZ)).toMatchObject({ code: "not_today", message: expect.stringContaining("only until the end of its day (Sun 13 Jan)") });
+    expect(transitionTimeBlock(done, "NO_SHOW", at(MON, "09:00"), TZ)).toBeNull();
+    expect(transitionTimeBlock(appt("NO_SHOW", SUN, "14:00", "14:30"), "COMPLETED", at(MON, "09:00"), TZ)).toBeNull();
+    expect(transitionTimeBlock(appt("IN_PROGRESS", SUN, "14:00", "14:30"), "CHECKED_IN", at(SUN, "20:00"), TZ)).toBeNull();
+    expect(transitionTimeBlock(appt("IN_PROGRESS", SUN, "14:00", "14:30"), "CHECKED_IN", at(MON, "09:00"), TZ)?.code).toBe("not_today");
+    // A booking still ahead goes back from confirmed to open any day before it.
+    expect(transitionTimeBlock(appt("CONFIRMED", SUN, "14:00", "14:30"), "SCHEDULED", at(SAT, "09:00"), TZ)).toBeNull();
+    expect(transitionTimeBlock(appt("CONFIRMED", SUN, "14:00", "14:30"), "SCHEDULED", at(MON, "09:00"), TZ)?.code).toBe("not_today");
+    // A late, never-touched booking still goes straight to completed days later.
+    expect(transitionTimeBlock(appt("SCHEDULED", SUN, "14:00", "14:30"), "COMPLETED", at(MON, "09:00"), TZ)).toBeNull();
+  });
+});
 
 describe("transition clock rules", () => {
   it("a visit nine days away offers neither check-in nor no-show (audit #11)", () => {

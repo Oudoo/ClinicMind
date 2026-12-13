@@ -30,6 +30,7 @@ import {
   APPOINTMENT_STATUSES,
   canTransition,
   DEFAULT_WORKING_HOURS,
+  isCorrection,
   isReschedulable,
   LIVE_STATUSES,
   MAX_DURATION_MINUTES,
@@ -37,6 +38,7 @@ import {
   MIN_DURATION_MINUTES,
   NON_BLOCKING_STATUSES,
   SLOT_STEP_MINUTES,
+  STATUS_LABEL,
   type AppointmentKind,
   type AppointmentStatus,
   type WorkingHours,
@@ -871,6 +873,16 @@ async function syncRecalls(tenantId: string, patientId: string): Promise<void> {
   }
 }
 
+/** A status put right by hand: the recalls that the wrong status closed or opened follow. Never fails the change. */
+async function correctRecalls(tenantId: string, appointment: { id: string; startsAt: Date }, from: AppointmentStatus, to: AppointmentStatus, byId: string | null): Promise<void> {
+  try {
+    const { recallsOnStatusCorrected } = await import("@/modules/recalls/engine");
+    await recallsOnStatusCorrected(tenantId, appointment, from, to, { id: byId });
+  } catch (err) {
+    console.error(`[appointments] recall correction failed for appointment ${appointment.id}`, err);
+  }
+}
+
 // ── Writes ───────────────────────────────────────────────────────────────────
 
 export async function createAppointment(tenantId: string, rawInput: unknown, actor: Actor = {}) {
@@ -1170,6 +1182,27 @@ export async function transitionAppointment(
         if (own.length) throw new PatientConflictError(own);
       }
 
+      if (before.status === "NO_SHOW" && (input.status === "COMPLETED" || input.status === "SCHEDULED")) {
+        // A missed visit gave its slot up: it comes back only if nobody else was booked into it since.
+        await lockSlots(tx, tenantId, { doctorId: before.doctorId, room: before.room, patientId: before.patientId });
+        const conflicts = await findConflicts(tenantId, seen.slot, tx);
+        if (conflicts.length) throw new AppointmentConflictError(conflicts);
+      }
+
+      if (before.status === "COMPLETED" && input.status === "NO_SHOW") {
+        // A visit with clinical notes, work or money on it took place: the record cannot say the patient never came.
+        const [visit, procedure, charge, payment] = await Promise.all([
+          tx.visit.findFirst({ where: { tenantId, appointmentId: id }, select: { id: true } }),
+          tx.procedure.findFirst({ where: { tenantId, appointmentId: id, status: { not: "CANCELLED" }, ...notDeleted }, select: { id: true } }),
+          tx.charge.findFirst({ where: { tenantId, appointmentId: id, reversalOfId: null, reversedBy: null }, select: { id: true } }),
+          tx.payment.findFirst({ where: { tenantId, appointmentId: id, ...notDeleted }, select: { id: true } }),
+        ]);
+        const what = visit ? "a recorded consultation" : procedure ? "a procedure" : charge ? "a charge" : payment ? "a payment" : null;
+        if (what) {
+          throw new AppointmentTimeError("has_work", `This visit has ${what} on it, so it cannot be marked as a no-show. Cancel or reverse that first.`, before.status, input.status);
+        }
+      }
+
       const keepsReason = input.status === "CANCELLED" || input.status === "NO_SHOW";
       const after = await tx.appointment.update({
         where: { id, tenantId },
@@ -1177,16 +1210,20 @@ export async function transitionAppointment(
           status: input.status,
           statusChangedAt: now,
           cancelReason: keepsReason ? (input.reason ?? null) : null,
-          confirmedAt: input.status === "CONFIRMED" ? now : input.status === "SCHEDULED" ? null : undefined,
+          // A step back to "confirmed" keeps when the patient first confirmed.
+          confirmedAt: input.status === "CONFIRMED" ? (before.confirmedAt ?? now) : input.status === "SCHEDULED" ? null : undefined,
           // Any change of status settles a pending request to confirm a new time, or for another one.
           confirmationRequestedAt: null,
           rescheduleRequestedAt: null,
-          checkedInAt: input.status === "CHECKED_IN" ? now : input.status === "SCHEDULED" ? null : undefined,
+          // Back to "checked in" keeps the arrival time; back before it forgets the arrival.
+          checkedInAt: input.status === "CHECKED_IN" ? (before.checkedInAt ?? now) : input.status === "SCHEDULED" || input.status === "CONFIRMED" ? null : undefined,
         },
         include: appointmentInclude,
       });
 
-      const title = TIMELINE_FOR_STATUS[input.status];
+      // A correction is written as one: the record says the status was changed by hand, from what to what.
+      const corrected = isCorrection(before.status, input.status);
+      const title = corrected ? `Appointment status corrected: ${STATUS_LABEL[before.status]} to ${STATUS_LABEL[input.status]}` : TIMELINE_FOR_STATUS[input.status];
       if (title) {
         await tx.timelineEvent.create({
           data: {
@@ -1196,7 +1233,7 @@ export async function transitionAppointment(
             title,
             body: input.reason ?? null,
             refId: id,
-            occurredAt: input.status === "NO_SHOW" ? before.startsAt : now,
+            occurredAt: input.status === "NO_SHOW" && !corrected ? before.startsAt : now,
           },
         });
       }
@@ -1222,6 +1259,7 @@ export async function transitionAppointment(
   });
   // The patient profile document lists upcoming appointments; refresh it.
   ingestInBackground({ kind: "patient", tenantId, id: before.patientId });
+  if (isCorrection(before.status, after.status)) await correctRecalls(tenantId, { id, startsAt: before.startsAt }, before.status, after.status, actor.id ?? null);
   await syncRecalls(tenantId, before.patientId);
 
   if (input.status === "CANCELLED" || input.status === "NO_SHOW") {

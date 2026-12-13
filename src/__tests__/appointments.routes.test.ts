@@ -9,8 +9,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Tests seed and inspect across clinics: the system connection, outside row-level security.
-import { systemDb as db } from "@/lib/db";
+import { systemDb as db, withTenant } from "@/lib/db";
 import { startOfDayInTz } from "@/lib/time";
+import { lastChangesOf } from "@/modules/appointments/history";
 import { GET as listRoute, POST as createRoute } from "@/app/api/appointments/route";
 import { GET as getRoute, PATCH as patchRoute } from "@/app/api/appointments/[id]/route";
 import { POST as transitionRoute } from "@/app/api/appointments/[id]/transition/route";
@@ -510,11 +511,117 @@ describe.skipIf(!dbTestsEnabled)("appointments", () => {
       expect(json.appointment.status).toBe("CANCELLED");
     });
 
+    it("corrects a status picked by mistake, in either direction, and says so on the timeline", async () => {
+      // A visit nobody moved along: straight to Completed.
+      const id = await today();
+      const done = await transition(id, { status: "COMPLETED" });
+      expect(done.res.status).toBe(200);
+      expect(done.json.appointment.status).toBe("COMPLETED");
+      const event = await db.timelineEvent.findFirst({ where: { tenantId: a.id, title: { startsWith: "Appointment status corrected" }, patientId: patientA }, orderBy: { createdAt: "desc" } });
+      expect(event?.title).toBe("Appointment status corrected: Open to Completed");
+      const logged = await db.auditLog.findFirst({ where: { tenantId: a.id, entity: "Appointment", entityId: id, action: "appointment.transition" }, orderBy: { createdAt: "desc" } });
+      expect(logged?.actorId).toBe(ownerA.id);
+
+      // Completed by mistake: the patient never came, then did after all.
+      expect((await transition(id, { status: "NO_SHOW" })).json.appointment.status).toBe("NO_SHOW");
+      expect((await transition(id, { status: "COMPLETED" })).json.appointment.status).toBe("COMPLETED");
+
+      // And back down the steps, one at a time; each step back clears what the step forward stamped.
+      expect((await transition(id, { status: "IN_PROGRESS" })).res.status).toBe(200);
+      const checkedIn = await transition(id, { status: "CHECKED_IN" });
+      expect(checkedIn.res.status).toBe(200);
+      expect((await db.appointment.findUnique({ where: { id } }))?.checkedInAt).not.toBeNull();
+      const confirmed = await transition(id, { status: "CONFIRMED" });
+      expect(confirmed.res.status).toBe(200);
+      const atConfirmed = await db.appointment.findUnique({ where: { id } });
+      expect(atConfirmed?.checkedInAt).toBeNull();
+      expect(atConfirmed?.confirmedAt).not.toBeNull();
+      const open = await transition(id, { status: "SCHEDULED" });
+      expect(open.res.status).toBe(200);
+      expect((await db.appointment.findUnique({ where: { id } }))?.confirmedAt).toBeNull();
+
+      // The assistant has no write access to the diary: no correction either.
+      const refused = await transition(id, { status: "COMPLETED" }, assistantCookie);
+      expect(refused.res.status).toBe(403);
+    });
+
+    it("does not call a visit a no-show once a consultation is recorded on it, and gives a slot back only when it is still free", async () => {
+      const seen = await today();
+      expect((await transition(seen, { status: "COMPLETED" })).res.status).toBe(200);
+      const visit = await db.visit.create({ data: { tenantId: a.id, appointmentId: seen, patientId: patientA } });
+      const refused = await transition(seen, { status: "NO_SHOW" });
+      expect(refused.res.status).toBe(409);
+      expect(refused.json).toMatchObject({ error: "has_work", from: "COMPLETED", to: "NO_SHOW" });
+      expect(refused.json.message).toContain("a recorded consultation");
+      await db.visit.delete({ where: { id: visit.id } });
+      expect((await transition(seen, { status: "NO_SHOW" })).res.status).toBe(200);
+
+      // A missed visit's slot was given to someone else: it cannot come back on top of them.
+      const start = startedToday();
+      const missed = await book({ patientId: patientA, doctorId: doctorA2.id, ...start, allowOutsideHours: true, allowPatientOverlap: true });
+      expect(missed.res.status).toBe(201);
+      expect((await transition(missed.json.appointment.id, { status: "NO_SHOW" })).res.status).toBe(200);
+      const taker = await book({ patientId: patientA2, doctorId: doctorA2.id, ...start, allowOutsideHours: true, allowPatientOverlap: true });
+      expect(taker.res.status).toBe(201);
+      const back = await transition(missed.json.appointment.id, { status: "COMPLETED" });
+      expect(back.res.status).toBe(409);
+      expect(back.json.error).toBe("conflict");
+      await transition(taker.json.appointment.id, { status: "CANCELLED", reason: "Test over" });
+      expect((await transition(missed.json.appointment.id, { status: "COMPLETED" })).res.status).toBe(200);
+    });
+
+    it("lets the recalls follow a correction: attended after all closes the missed-visit recall, missed after all reopens the one it closed", async () => {
+      const patient = (await db.patient.create({ data: { tenantId: a.id, fullName: "Recalled Patient" } })).id;
+      const id = await today({ patientId: patient });
+      const recall = (key: string, extra: Record<string, unknown>) =>
+        db.recall.create({ data: { tenantId: a.id, patientId: patient, label: "Come back", dueAt: new Date(Date.now() + 30 * DAY), windowEndAt: new Date(Date.now() + 60 * DAY), dedupeKey: key, kind: "REVIEW", ...extra } });
+
+      expect((await transition(id, { status: "NO_SHOW" })).res.status).toBe(200);
+      const missed = await recall(`missed:${id}`, { kind: "MISSED", dueAt: new Date(), windowEndAt: new Date(Date.now() + 14 * DAY) });
+      expect((await transition(id, { status: "COMPLETED" })).res.status).toBe(200);
+      const closed = await db.recall.findUniqueOrThrow({ where: { id: missed.id } });
+      expect(closed).toMatchObject({ status: "DONE", doneAppointmentId: id });
+
+      const review = await recall(`review:${id}`, { status: "DONE", doneAppointmentId: id, closedAt: new Date() });
+      expect((await transition(id, { status: "NO_SHOW" })).res.status).toBe(200);
+      const reopened = await db.recall.findUniqueOrThrow({ where: { id: review.id } });
+      expect(reopened).toMatchObject({ status: "OPEN", doneAppointmentId: null, closedAt: null });
+      const note = await db.recallActivity.findFirst({ where: { recallId: review.id }, orderBy: { at: "desc" } });
+      expect(note?.note).toContain("marked missed after all");
+    });
+
+    it("tells who changed a booking last, and what; a booking nobody touched has no entry", async () => {
+      const touched = await today();
+      const untouched = await today();
+      await transition(touched, { status: "CONFIRMED" });
+      await transition(touched, { status: "CHECKED_IN" });
+      const changes = await withTenant(a.id, () => lastChangesOf(a.id, [touched, untouched]));
+      expect(changes.get(touched)).toMatchObject({ by: "Owner A", what: "Status: Checked in" });
+      expect(changes.get(touched)?.at).toBeInstanceOf(Date);
+      expect(changes.has(untouched)).toBe(false);
+      // Another clinic asking about the same ids learns nothing.
+      expect((await withTenant(b.id, () => lastChangesOf(b.id, [touched]))).size).toBe(0);
+      expect((await withTenant(a.id, () => lastChangesOf(a.id, []))).size).toBe(0);
+
+      // A request to confirm sent by the system is not a change; an answer from the patient is theirs;
+      // someone from outside the clinic's team is not named.
+      await db.auditLog.create({ data: { tenantId: a.id, action: "appointment.confirmation.request", entity: "Appointment", entityId: untouched } });
+      expect((await withTenant(a.id, () => lastChangesOf(a.id, [untouched]))).has(untouched)).toBe(false);
+      await db.auditLog.create({ data: { tenantId: a.id, action: "appointment.confirm", entity: "Appointment", entityId: untouched } });
+      expect((await withTenant(a.id, () => lastChangesOf(a.id, [untouched]))).get(untouched)).toMatchObject({ by: "The patient", what: "Confirmed" });
+      await db.auditLog.create({ data: { tenantId: a.id, action: "appointment.update", entity: "Appointment", entityId: untouched, actorEmail: "support@elsewhere.example", createdAt: new Date(Date.now() + 1000) } });
+      expect((await withTenant(a.id, () => lastChangesOf(a.id, [untouched]))).get(untouched)).toMatchObject({ by: "Support staff", what: "Edited" });
+    });
+
     it("refuses moves the state machine does not allow", async () => {
       const id = await scheduled(37, 9);
-      const skip = await transition(id, { status: "COMPLETED" });
+      const skip = await transition(id, { status: "IN_PROGRESS" });
       expect(skip.res.status).toBe(409);
-      expect(skip.json).toEqual({ error: "invalid_transition", from: "SCHEDULED", to: "COMPLETED" });
+      expect(skip.json).toEqual({ error: "invalid_transition", from: "SCHEDULED", to: "IN_PROGRESS" });
+      // Completing a booking that has not started is a correction the clock refuses.
+      const early = await transition(id, { status: "COMPLETED" });
+      expect(early.res.status).toBe(409);
+      expect(early.json).toMatchObject({ error: "too_early", from: "SCHEDULED", to: "COMPLETED" });
 
       await transition(id, { status: "CANCELLED", reason: "Closed" });
       const revive = await transition(id, { status: "SCHEDULED" });

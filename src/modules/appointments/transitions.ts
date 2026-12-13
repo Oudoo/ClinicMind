@@ -18,9 +18,9 @@ export const APPOINTMENT_STATUSES = [
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
 /**
- * Allowed transitions. COMPLETED and CANCELLED are terminal; a WAITLISTED
+ * The usual steps of a visit. COMPLETED and CANCELLED end it; a WAITLISTED
  * booking is only promoted to SCHEDULED when its slot is free, and a NO_SHOW
- * can be re-booked into the same slot.
+ * can be re-booked into the same slot. Mistakes are put right with CORRECTIONS.
  */
 export const TRANSITIONS: Record<AppointmentStatus, readonly AppointmentStatus[]> = {
   SCHEDULED: ["CONFIRMED", "CHECKED_IN", "CANCELLED", "NO_SHOW"],
@@ -33,12 +33,41 @@ export const TRANSITIONS: Record<AppointmentStatus, readonly AppointmentStatus[]
   CANCELLED: [],
 };
 
+/**
+ * Corrections: moves that put right a status pressed by mistake or never pressed at all. They are
+ * offered only in the "Change status" form, never as a one-press step: a step back (confirmed to
+ * open, checked in to confirmed, in progress to checked in, completed reopened), a visit that took
+ * place but was never clicked through (to completed), and a visit closed as the wrong outcome
+ * (completed to no-show and back). A cancelled booking stays final: the patient is booked again.
+ */
+export const CORRECTIONS: Record<AppointmentStatus, readonly AppointmentStatus[]> = {
+  SCHEDULED: ["COMPLETED"],
+  CONFIRMED: ["SCHEDULED", "COMPLETED"],
+  CHECKED_IN: ["CONFIRMED", "COMPLETED"],
+  IN_PROGRESS: ["CHECKED_IN"],
+  COMPLETED: ["IN_PROGRESS", "NO_SHOW"],
+  NO_SHOW: ["COMPLETED"],
+  WAITLISTED: [],
+  CANCELLED: [],
+};
+
+/** The usual next steps of a visit (what the one-press buttons and menus offer). */
 export function allowedTransitions(from: AppointmentStatus): readonly AppointmentStatus[] {
   return TRANSITIONS[from];
 }
 
+export function isCorrection(from: AppointmentStatus, to: AppointmentStatus): boolean {
+  return CORRECTIONS[from].includes(to);
+}
+
+/** Every status a booking may be given from `from`: the usual steps, then the corrections. */
+export function statusChoices(from: AppointmentStatus): readonly AppointmentStatus[] {
+  return [...TRANSITIONS[from], ...CORRECTIONS[from]];
+}
+
+/** What the service accepts: a usual step or a correction. */
 export function canTransition(from: AppointmentStatus, to: AppointmentStatus): boolean {
-  return TRANSITIONS[from].includes(to);
+  return TRANSITIONS[from].includes(to) || CORRECTIONS[from].includes(to);
 }
 
 /** Statuses that do not occupy their slot and therefore never conflict. */
@@ -84,7 +113,7 @@ export function transitionLabel(from: AppointmentStatus, to: AppointmentStatus):
     case "NO_SHOW":
       return "Mark as no-show";
     case "SCHEDULED":
-      return from === "WAITLISTED" ? "Promote to schedule" : "Re-book same slot";
+      return from === "WAITLISTED" ? "Promote to schedule" : from === "CONFIRMED" ? "Back to open" : "Re-book same slot";
     case "WAITLISTED":
       return "Waitlist";
   }

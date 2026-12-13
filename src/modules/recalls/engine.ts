@@ -464,6 +464,41 @@ export async function recallsOnProcedureStarted(tenantId: string, procedureId: s
   return closeWhere(tenantId, { procedureId, kind: "UNBOOKED" }, { status: "DONE", note: `Started on ${day(now, tz)}.`, at: now, byId: actor.id ?? null });
 }
 
+/**
+ * A visit's status was corrected by hand. Marked attended after all: the "missed the visit"
+ * recall made for it is done. Marked missed after all: a recall this visit had closed as
+ * attended waits for the patient again.
+ */
+export async function recallsOnStatusCorrected(
+  tenantId: string,
+  appointment: { id: string; startsAt: Date },
+  from: AppointmentStatus,
+  to: AppointmentStatus,
+  actor: EngineActor = {},
+  now: Date = new Date(),
+): Promise<number> {
+  const tz = await getTenantTimezone(tenantId);
+  let changed = 0;
+  if (from === "NO_SHOW" && to !== "NO_SHOW") {
+    changed += await closeWhere(tenantId, { dedupeKey: `missed:${appointment.id}` }, { status: "DONE", note: `The visit on ${day(appointment.startsAt, tz)} was marked attended after all.`, at: now, byId: actor.id ?? null, doneAppointmentId: appointment.id });
+  }
+  if (from === "COMPLETED" && to === "NO_SHOW") {
+    const closed = await db.recall.findMany({ where: { tenantId, status: "DONE", doneAppointmentId: appointment.id }, select: { id: true } });
+    for (const r of closed) {
+      const reopened = await moveRecall(tenantId, r.id, {
+        from: ["DONE"],
+        data: { status: "OPEN", closedAt: null, closedById: null, doneAppointmentId: null, nextContactAt: now },
+        outcome: "OPEN",
+        note: `The visit on ${day(appointment.startsAt, tz)} was marked missed after all: contact the patient again.`,
+        at: now,
+        byId: actor.id ?? null,
+      });
+      if (reopened) changed += 1;
+    }
+  }
+  return changed;
+}
+
 /** A procedure was cancelled: what it brought the patient back for no longer applies. */
 export async function recallsOnProcedureCancelled(tenantId: string, procedureId: string, reason: string, actor: EngineActor = {}, now: Date = new Date()): Promise<number> {
   return closeWhere(tenantId, { procedureId }, { status: "DECLINED", reason: "treatment_cancelled", outcomeNote: reason.slice(0, 500), note: `The treatment was cancelled: ${reason}`, at: now, byId: actor.id ?? null });
