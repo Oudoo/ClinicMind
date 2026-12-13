@@ -1,6 +1,7 @@
 import type { TimelineKind } from "@prisma/client";
 import { EmptyState } from "@/components/ui/primitives";
 import { formatDate, formatTime } from "@/lib/utils";
+import { formatDateInTz, formatTimeInTz } from "@/lib/time";
 
 export interface TimelineItem {
   id: string;
@@ -34,7 +35,8 @@ const KIND_LABEL: Record<TimelineKind, string> = {
  * Everything that happened to the patient, newest first, as rows: when, what kind of event,
  * and what it says. Server component; the page wraps it in a padding-less Card.
  */
-export function PatientTimeline({ events }: { events: TimelineItem[] }) {
+/** `timezone`: the clinic's zone. This renders on the server, whose clock is UTC, so without it times are off by the clinic's offset. */
+export function PatientTimeline({ events, timezone }: { events: TimelineItem[]; timezone?: string }) {
   if (!events.length) {
     return <EmptyState inCard title="Nothing on the timeline yet" hint="Appointments, visits, diagnoses and messages appear here as they happen." />;
   }
@@ -44,7 +46,8 @@ export function PatientTimeline({ events }: { events: TimelineItem[] }) {
         <li key={event.id} className="grid gap-x-4 gap-y-1 px-5 py-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
           <div className="flex items-baseline gap-x-2 sm:flex-col sm:gap-y-0.5">
             <time dateTime={event.occurredAt.toISOString()} className="text-sm tabular-nums">
-              {formatDate(event.occurredAt)} · {formatTime(event.occurredAt)}
+              {timezone ? formatDateInTz(new Date(event.occurredAt), timezone) : formatDate(event.occurredAt)} ·{" "}
+              {timezone ? formatTimeInTz(new Date(event.occurredAt), timezone) : formatTime(event.occurredAt)}
             </time>
             <span className="data-label">{KIND_LABEL[event.kind]}</span>
           </div>

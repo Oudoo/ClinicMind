@@ -165,7 +165,9 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
   }
 
   const a = data.appointment;
+  const queueTotal = Math.max(data.queueTotal ?? data.queue.length, data.queue.length);
   const todayKey = dateKeyInTz(now, timezone);
+  const todayHref = `/dashboard/appointments?view=day&date=${todayKey}`;
   const tomorrowKey = dateKeyInTz(addDays(now, 1, timezone), timezone);
   const dayLabel = (d: Date) => {
     const key = dateKeyInTz(d, timezone);
@@ -410,7 +412,7 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
         {data.queue.length ? (
           <div className="mt-5 border-t border-border pt-4">
             <p className="data-label">
-              {variant === "patient" ? "Also booked" : "Rest of today's queue"} · {data.queue.length}
+              {variant === "patient" ? "Also booked" : "Rest of today's queue"} · {queueTotal}
             </p>
             {/* Rows divided by rules, not a card each: the queue is a list to read down. */}
             <ul className="mt-1 divide-y divide-border" data-testid="next-appointment-queue">
@@ -453,6 +455,17 @@ export function NextAppointmentCard({ initial, timezone, variant, patientId, pat
                 );
               })}
             </ul>
+            {queueTotal > data.queue.length ? (
+              <p className="mt-2 text-xs text-muted-foreground" data-testid="next-appointment-more">
+                {variant === "patient" ? (
+                  `${queueTotal - data.queue.length} more under All bookings ahead`
+                ) : (
+                  <Link href={todayHref} className="hover:underline">
+                    {queueTotal - data.queue.length} more today: open the calendar
+                  </Link>
+                )}
+              </p>
+            ) : null}
           </div>
         ) : variant === "hero" ? (
           <p className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">Nothing else in today's queue.</p>

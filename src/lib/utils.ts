@@ -83,3 +83,9 @@ export const ROLE_LABEL: Record<string, string> = {
   ASSISTANT: "Assistant",
 };
 export const roleLabel = (role: string | null | undefined): string => (role ? ROLE_LABEL[role] ?? humanize(role) : "");
+
+/** The text's first letter is Arabic or Hebrew (the rule `dir="auto"` follows). */
+export function startsRtl(text: string): boolean {
+  const first = text.match(/[A-Za-z\u00C0-\u024F\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/)?.[0];
+  return Boolean(first && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(first));
+}

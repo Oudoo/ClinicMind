@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cn, initials } from "@/lib/utils";
+import { cn, initials, startsRtl } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/primitives";
 import type { ConversationRowDTO } from "@/modules/messaging/dto";
 import { ChannelBadge, OwnerChip, whenLabel } from "./lead-shared";
@@ -61,8 +61,22 @@ export function InboxList({
                     {last ? whenLabel(last.createdAt, timezone, now) : whenLabel(row.updatedAt, timezone, now)}
                   </span>
                 </span>
-                <span className={cn("mt-0.5 block truncate text-xs", unread ? "text-foreground" : "text-muted-foreground")} dir="auto">
-                  {last ? `${last.direction === "OUTBOUND" ? (OUTBOUND_PREFIX[last.author] ?? "") : ""}${last.body}` : "No messages yet"}
+                {/*
+                 * The line reads in the message's own direction, so an Arabic message starts at the
+                 * right and is cut on the left; the English "Auto: " is isolated so it stays in front.
+                 */}
+                <span
+                  className={cn("mt-0.5 block truncate text-xs", unread ? "text-foreground" : "text-muted-foreground")}
+                  dir={last && startsRtl(last.body) ? "rtl" : "ltr"}
+                >
+                  {last ? (
+                    <>
+                      {last.direction === "OUTBOUND" && OUTBOUND_PREFIX[last.author] ? <bdi>{OUTBOUND_PREFIX[last.author]}</bdi> : null}
+                      <bdi>{last.body}</bdi>
+                    </>
+                  ) : (
+                    "No messages yet"
+                  )}
                 </span>
                 <span className="mt-1.5 flex flex-wrap items-center gap-1">
                   <ChannelBadge channel={row.channel} />

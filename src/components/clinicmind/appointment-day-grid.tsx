@@ -175,7 +175,11 @@ export function AppointmentDayGrid({
                       width: `calc(${100 / lanes}% - 4px)`,
                     }}
                   >
-                    <span className="w-full truncate text-sm font-medium leading-5">{appointment.patient.fullName}</span>
+                    <span className="w-full truncate text-sm font-medium leading-5">
+                      {appointment.patient.fullName}
+                      {/* A short booking has no second line: its time goes on the first. */}
+                      {roomy ? null : <span className="ml-1.5 text-xs font-normal tabular-nums text-white/90">{clockLabel(start)}</span>}
+                    </span>
                     {roomy ? (
                       <span className="flex w-full min-w-0 items-center gap-1 text-xs leading-4 text-white/90">
                         <span className="shrink-0 tabular-nums">{clockLabel(start)}</span>

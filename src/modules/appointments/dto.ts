@@ -88,6 +88,8 @@ export interface NextAppointmentDTO {
   appointment: AppointmentDTO | null;
   /** The rest of today's queue (or the patient's following bookings), next three. */
   queue: AppointmentDTO[];
+  /** How many there are in all; `queue` holds only the first three. */
+  queueTotal?: number;
   scope: "mine" | "clinic" | "patient";
   /** The viewer has no booking of their own, so the clinic's next one is shown. */
   fallback: boolean;

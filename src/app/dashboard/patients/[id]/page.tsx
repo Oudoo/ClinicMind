@@ -12,7 +12,7 @@ import { clientIp, userAgent } from "@/lib/auth/request";
 import { getPatient, historyLists, patientReadAccess } from "@/modules/patients/service";
 import { auditHref } from "@/modules/audit/query";
 import { recordPatientView } from "@/modules/audit/views";
-import { ageFrom, cn, formatCalendarDate, formatDate, formatNumber, formatTime, initials } from "@/lib/utils";
+import { ageFrom, cn, formatCalendarDate, formatNumber, initials } from "@/lib/utils";
 import { formatDateInTz, formatTimeInTz } from "@/lib/time";
 import { KIND_CHIP, STATUS_FILL, visitType } from "@/modules/appointments/status-colors";
 import { Badge, Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
@@ -165,8 +165,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     .filter(Boolean)
     .join(" · ");
   const seen = [
-    visits ? `${visits} ${visits === 1 ? "visit" : "visits"}${patient.lastVisitAt ? `, the last on ${formatDate(patient.lastVisitAt)}` : ""}` : "No visit yet",
-    `registered ${formatDate(patient.createdAt)}`,
+    visits ? `${visits} ${visits === 1 ? "visit" : "visits"}${patient.lastVisitAt ? `, the last on ${dayOf(patient.lastVisitAt)}` : ""}` : "No visit yet",
+    `registered ${dayOf(patient.createdAt)}`,
   ].join(" · ");
 
   return (
@@ -314,7 +314,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                         <li key={a.id} className="flex items-start justify-between gap-3 px-5 py-3">
                           <div className="min-w-0">
                             <p className="text-sm font-medium tabular-nums">
-                              {formatDate(a.startsAt)} · {formatTime(a.startsAt)}–{formatTime(a.endsAt)}
+                              {dayOf(a.startsAt)} · {formatTimeInTz(a.startsAt, timezone)}–{formatTimeInTz(a.endsAt, timezone)}
                             </p>
                             <p className="truncate text-xs text-muted-foreground">{[a.reason, ...where].filter(Boolean).join(" · ")}</p>
                           </div>
@@ -365,7 +365,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                             <TD className="font-medium">{m.name}</TD>
                             <TD className="text-muted-foreground">{m.dosage ?? "—"}</TD>
                             <TD className="hidden text-muted-foreground sm:table-cell">{m.frequency ?? "—"}</TD>
-                            <TD className="hidden whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">{m.startDate ? formatDate(m.startDate) : "—"}</TD>
+                            <TD className="hidden whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">{m.startDate ? dayOf(m.startDate) : "—"}</TD>
                           </TR>
                         ))}
                       </TBody>
@@ -375,7 +375,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   )}
                   {stoppedMeds.length ? (
                     <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-                      Stopped: {stoppedMeds.map((m) => `${m.name}${m.stoppedAt ? ` (${formatDate(m.stoppedAt)})` : ""}`).join(", ")}
+                      Stopped: {stoppedMeds.map((m) => `${m.name}${m.stoppedAt ? ` (${dayOf(m.stoppedAt)})` : ""}`).join(", ")}
                     </p>
                   ) : null}
                 </Card>
@@ -394,8 +394,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <dl className="mt-2 divide-y divide-border">
                   <DetailRow label="Emergency contact" value={patient.emergencyContact} />
                   <DetailRow label="Address" value={patient.address} />
-                  <DetailRow label="WhatsApp reminders" value={patient.reminderConsent ? "Agreed" : `Declined${patient.reminderConsentAt ? ` on ${formatDate(patient.reminderConsentAt)}` : ""}`} />
-                  <DetailRow label="Offers and news" value={patient.marketingConsent ? `Agreed${patient.marketingConsentAt ? ` on ${formatDate(patient.marketingConsentAt)}` : ""}` : "Not agreed"} />
+                  <DetailRow label="WhatsApp reminders" value={patient.reminderConsent ? "Agreed" : `Declined${patient.reminderConsentAt ? ` on ${dayOf(patient.reminderConsentAt)}` : ""}`} />
+                  <DetailRow label="Offers and news" value={patient.marketingConsent ? `Agreed${patient.marketingConsentAt ? ` on ${dayOf(patient.marketingConsentAt)}` : ""}` : "Not agreed"} />
                   <DetailRow label="Notes" value={patient.notes} multiline />
                 </dl>
                 {can(ctx.role, "audit:read") ? (
@@ -483,14 +483,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
         <TabsContent value="timeline">
           <Card className="overflow-hidden p-0">
-            <PatientTimeline events={patient.timeline} />
+            <PatientTimeline events={patient.timeline} timezone={timezone} />
           </Card>
         </TabsContent>
 
         {patient.clinical ? (
           <TabsContent value="visits">
             <Card className="overflow-hidden p-0">
-              <PatientVisitsTable rows={visitRows} />
+              <PatientVisitsTable rows={visitRows} timezone={timezone} />
             </Card>
           </TabsContent>
         ) : null}

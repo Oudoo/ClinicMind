@@ -108,6 +108,27 @@ export function availableTransitions(a: TimedAppointment, now: Date, timeZone: s
   return allowedTransitions(a.status).filter((to) => !transitionTimeBlock(a, to, now, timeZone));
 }
 
+const ONE_STEP_ON: Partial<Record<AppointmentStatus, AppointmentStatus>> = {
+  SCHEDULED: "CONFIRMED",
+  CONFIRMED: "CHECKED_IN",
+  CHECKED_IN: "IN_PROGRESS",
+  IN_PROGRESS: "COMPLETED",
+};
+
+/**
+ * The one next step for a booking right now: confirm, check in, start, complete. A booking whose
+ * patient never came and whose check-in has closed (two hours after its end) can only be marked
+ * a no-show, so that is its step, rather than none (or "Confirm", for a slot already over).
+ */
+export function nextStep(a: TimedAppointment, now: Date, timeZone: string): AppointmentStatus | null {
+  const ready = availableTransitions(a, now, timeZone);
+  const waiting = a.status === "SCHEDULED" || a.status === "CONFIRMED";
+  const missed = waiting && now.getTime() >= new Date(a.startsAt).getTime() && transitionTimeBlock(a, "CHECKED_IN", now, timeZone) !== null;
+  if (missed) return ready.includes("NO_SHOW") ? "NO_SHOW" : null;
+  const next = ONE_STEP_ON[a.status];
+  return next && ready.includes(next) ? next : null;
+}
+
 // ── Bookings ─────────────────────────────────────────────────────────────────
 
 /** True when a booking would start more than the grace period before `now`. */
