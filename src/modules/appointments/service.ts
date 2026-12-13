@@ -1338,21 +1338,27 @@ export async function getNextAppointment(tenantId: string, opts: NextAppointment
     }
   }
 
-  const rows = await db.appointment.findMany({
-    where: {
-      ...where,
-      ...(scope === "patient" ? {} : { startsAt: { lte: dayEnd } }),
-      ...(appointment ? { id: { not: appointment.id } } : {}),
-    },
-    orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
-    take: 3,
-    include: appointmentInclude,
-  });
+  const queueWhere: Prisma.AppointmentWhereInput = {
+    ...where,
+    ...(scope === "patient" ? {} : { startsAt: { lte: dayEnd } }),
+    ...(appointment ? { id: { not: appointment.id } } : {}),
+  };
+  // Three rows are shown; the count says how many there are in all, so "· 3" never hides a fourth.
+  const [rows, queueTotal] = await Promise.all([
+    db.appointment.findMany({
+      where: queueWhere,
+      orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
+      take: 3,
+      include: appointmentInclude,
+    }),
+    db.appointment.count({ where: queueWhere }),
+  ]);
   const queue = await attachDoctors(tenantId, rows.map(shape));
 
   return {
     appointment: appointment ? toAppointmentDTO(appointment) : null,
     queue: queue.map(toAppointmentDTO),
+    queueTotal,
     scope,
     fallback,
     timezone,

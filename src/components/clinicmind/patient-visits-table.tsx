@@ -2,6 +2,7 @@ import type { ConsultationStatus } from "@prisma/client";
 import { Badge, EmptyState } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatDate, formatTime, humanize } from "@/lib/utils";
+import { formatDateInTz, formatTimeInTz } from "@/lib/time";
 import { SignedMark } from "@/components/clinicmind/signed-mark";
 import type { BadgeTone } from "@/components/clinicmind/patient-shared";
 
@@ -31,7 +32,8 @@ function excerpt(text: string | null, max = 140): string | null {
 }
 
 /** Read-only table of visits and consultations. Server component; wrap in a padding-less Card. */
-export function PatientVisitsTable({ rows }: { rows: VisitRow[] }) {
+/** `timezone`: the clinic's zone. This renders on the server, whose clock is UTC, so without it times are off by the clinic's offset. */
+export function PatientVisitsTable({ rows, timezone }: { rows: VisitRow[]; timezone?: string }) {
   if (!rows.length) {
     return (
       <div className="p-6">
@@ -56,8 +58,8 @@ export function PatientVisitsTable({ rows }: { rows: VisitRow[] }) {
         {rows.map((row) => (
           <TR key={row.id}>
             <TD className="whitespace-nowrap text-xs tabular-nums">
-              {formatDate(row.date)}{" "}
-              <span className="text-muted-foreground">{formatTime(row.date)}</span>
+              {timezone ? formatDateInTz(new Date(row.date), timezone) : formatDate(row.date)}{" "}
+              <span className="text-muted-foreground">{timezone ? formatTimeInTz(new Date(row.date), timezone) : formatTime(row.date)}</span>
             </TD>
             <TD className="whitespace-nowrap text-sm">{row.doctor ?? <span className="text-muted-foreground">—</span>}</TD>
             <TD className="min-w-[16rem] max-w-md text-sm text-muted-foreground">

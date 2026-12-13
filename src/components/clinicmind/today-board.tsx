@@ -3,17 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Play } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/http";
 import { formatTimeInTz } from "@/lib/time";
 import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentDTO } from "@/modules/appointments/dto";
-import { availableTransitions } from "@/modules/appointments/rules";
+import { nextStep } from "@/modules/appointments/rules";
 import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
 import { STATUS_LABEL, transitionLabel, type AppointmentStatus } from "@/modules/appointments/transitions";
 import { balanceWords } from "@/modules/finance/ledger-copy";
-import { describeApiError, NEXT_STATUS } from "./appointment-shared";
+import { describeApiError } from "./appointment-shared";
+import { STATUS_STYLE } from "./appointment-status";
+import { NoShowDialog } from "./appointment-no-show-dialog";
 
 /** The dashboard's list of today's appointments; mounts its own toast provider. */
 export function TodayBoard(props: { appointments: AppointmentDTO[]; timezone: string; now: string; canWrite: boolean }) {
@@ -27,13 +29,15 @@ export function TodayBoard(props: { appointments: AppointmentDTO[]; timezone: st
 /**
  * Today, one bar per appointment in the colour of its status: who, with whom, what for and
  * when. The pills above name the colours and filter the list; the round button on a bar takes
- * the visit to its next step (confirm, check in, start, complete) in one press.
+ * the visit to its next step (confirm, check in, start, complete) in one press; a booking
+ * nobody came to offers "Mark as no-show", which asks first.
  */
 function Board({ appointments, timezone, now: renderedAt, canWrite }: { appointments: AppointmentDTO[]; timezone: string; now: string; canWrite: boolean }) {
   const router = useRouter();
   const { toast } = useToast();
   const [only, setOnly] = useState<VisualStatus | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [noShow, setNoShow] = useState<AppointmentDTO | null>(null);
 
   // The server's clock, kept moving, so a booking turns "delayed" without a reload.
   const [now, setNow] = useState(() => new Date(renderedAt));
@@ -95,21 +99,23 @@ function Board({ appointments, timezone, now: renderedAt, canWrite }: { appointm
         <ul className="space-y-1.5 p-4">
           {shown.map((a) => {
             const status = visualStatus(a, now);
-            const next = NEXT_STATUS[a.status];
-            const step = canWrite && next && availableTransitions(a, now, timezone).includes(next) ? next : null;
+            const step = canWrite ? nextStep(a, now, timezone) : null;
+            // Each step keeps its own mark (a tick to confirm, a person to check in), never one icon for all.
+            const StepIcon = step ? STATUS_STYLE[step].Icon : null;
             const pending = pendingId === a.id;
             return (
               <li key={a.id} className={cn("flex items-center gap-3 rounded-md px-3 py-2.5 shadow-sm", STATUS_FILL[status], pending && "opacity-70")}>
                 {step ? (
                   <button
                     type="button"
-                    onClick={() => void advance(a, step)}
+                    // A no-show is never one press: the same dialog as everywhere else asks first.
+                    onClick={() => (step === "NO_SHOW" ? setNoShow(a) : void advance(a, step))}
                     disabled={pending}
                     aria-label={`${transitionLabel(a.status, step)}: ${a.patient.fullName}`}
                     title={transitionLabel(a.status, step)}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-transparent"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-neutral-900 shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-transparent"
                   >
-                    {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-3.5 w-3.5 translate-x-px fill-current" aria-hidden="true" />}
+                    {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : StepIcon ? <StepIcon className="h-4 w-4" aria-hidden="true" /> : null}
                   </button>
                 ) : (
                   <span className="h-8 w-8 shrink-0" aria-hidden="true" />
@@ -142,6 +148,21 @@ function Board({ appointments, timezone, now: renderedAt, canWrite }: { appointm
       ) : (
         <p className="px-4 py-8 text-center text-sm text-muted-foreground">{appointments.length ? "No appointment with this status today." : "Nothing booked today."}</p>
       )}
+      {noShow ? (
+        <NoShowDialog
+          key={noShow.id}
+          appointment={noShow}
+          timezone={timezone}
+          onOpenChange={(open) => {
+            if (!open) setNoShow(null);
+          }}
+          onDone={(marked) => {
+            setNoShow(null);
+            toast({ title: `${marked.patient.fullName} · ${STATUS_LABEL.NO_SHOW}`, tone: "success" });
+            router.refresh();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

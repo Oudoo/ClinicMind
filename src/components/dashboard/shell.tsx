@@ -118,7 +118,7 @@ const GROUPS: Record<GroupKey, { label: string; items: NavItem[] }> = {
 /**
  * The order of the groups and which start open, by what the role does all day: the desk leads
  * with its worklists and billing, clinicians with the clinical pages, an owner who does not
- * practise with the accounts. The group of the current page is always open.
+ * practise with the accounts. The group of the current page opens when you arrive on it.
  */
 export function navPlan(role: UserRole, isClinician: boolean): { order: GroupKey[]; open: GroupKey[] } {
   switch (role) {
@@ -227,8 +227,13 @@ export function DashboardShell({
     read();
     return subscribeGroups(read);
   }, []);
-  const isOpen = (key: GroupKey, holdsCurrent: boolean) => choices[key] ?? (holdsCurrent || plan.open.includes(key));
-  function toggleGroup(key: GroupKey, next: boolean) {
+  // The group of the page on screen opens when you arrive on that page, even if it was closed
+  // before: otherwise the page you are on is hidden from the menu. Closing it again holds until
+  // you leave the page. (Starts the same on the server and in the browser, so it is safe to hydrate.)
+  const [shutOn, setShutOn] = useState<string | null>(null);
+  const isOpen = (key: GroupKey, holdsCurrent: boolean) => (holdsCurrent ? shutOn !== pathname : (choices[key] ?? plan.open.includes(key)));
+  function toggleGroup(key: GroupKey, next: boolean, holdsCurrent = false) {
+    if (holdsCurrent) setShutOn(next ? null : pathname);
     const value = { ...choices, [key]: next };
     setChoices(value);
     try {
@@ -304,7 +309,7 @@ export function DashboardShell({
               type="button"
               aria-expanded={expanded}
               aria-controls={id}
-              onClick={() => toggleGroup(group.key, !expanded)}
+              onClick={() => toggleGroup(group.key, !expanded, holdsCurrent)}
               className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground lg:min-h-8"
             >
               <span className="flex items-center gap-1.5">
