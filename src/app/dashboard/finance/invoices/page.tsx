@@ -118,7 +118,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </Table>
         ) : (
           <div className="p-6">
-            <EmptyState title={status || q ? "No invoice matches" : "No invoices yet"} hint="Make one from a patient's page: Procedures & payments → Invoice the unbilled charges." />
+            <EmptyState title={status || q ? "No invoice matches" : "No invoices yet"} hint="Make one from a patient's page: Payments → Invoice the unbilled charges." />
           </div>
         )}
       </Card>

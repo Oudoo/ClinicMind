@@ -14,7 +14,7 @@ import { auditHref } from "@/modules/audit/query";
 import { recordPatientView } from "@/modules/audit/views";
 import { ageFrom, cn, formatCalendarDate, formatNumber, initials } from "@/lib/utils";
 import { formatDateInTz, formatTimeInTz } from "@/lib/time";
-import { KIND_CHIP, STATUS_FILL, visitType } from "@/modules/appointments/status-colors";
+import { STATUS_FILL } from "@/modules/appointments/status-colors";
 import { Badge, Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,11 +34,14 @@ import { PatientInsuranceCard } from "@/components/clinicmind/patient-insurance-
 import { PatientLeadCard } from "@/components/clinicmind/patient-lead-card";
 import { PatientIntakeCard } from "@/components/clinicmind/patient-intake-card";
 import { PatientAccount } from "@/components/clinicmind/patient-account";
+import { PatientAppointments, type PatientBookingRow } from "@/components/clinicmind/patient-appointments";
+import { lastChangesOf } from "@/modules/appointments/history";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 import { BalanceChip } from "@/components/clinicmind/patient-balance";
 import { canSeeAccounts, patientBalances } from "@/modules/finance/ledger";
 import { getHousehold } from "@/modules/finance/household";
 import { getTenantTimezone } from "@/modules/appointments/service";
-import { LIVE_STATUSES } from "@/modules/appointments/transitions";
+import { LIVE_STATUSES, STATUS_LABEL } from "@/modules/appointments/transitions";
 import { pregnancyLine } from "@/modules/patients/pregnancy";
 import { weightLine } from "@/modules/patients/weight";
 import { GENDER_LABELS, languageLabel, patientFormValues } from "@/components/clinicmind/patient-shared";
@@ -72,7 +75,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   // `?tab=account` opens a tab (from the finance reports); anything else, the overview.
   const sp = await searchParams;
-  const asked = sp.pay ? "procedures" : sp.tab;
+  // `?pay=1` (take a payment) lands on the payments tab.
+  const asked = sp.pay ? "payments" : sp.tab;
   const ctx = await actingContext();
   if (!ctx) return null;
 
@@ -92,6 +96,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   // Runs after the response, outside the render: it enters the clinic's database scope itself.
   after(() => withTenant(view.tenantId, () => recordPatientView(view)).catch((err) => console.error("[audit] could not log a record view", err)));
 
+  // Cards of modules the clinic switched off (Settings, Modules) are left out of the record.
+  const off = new Set(await readHiddenModules(ctx.tenantId));
   const archived = patient.deletedAt !== null;
   const canWrite = can(ctx.role, "patients:write");
   // Absent for a reader without clinical access: the service did not read them.
@@ -102,6 +108,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const visits = patient._count.visits;
   // What the patient owes and who pays for them: for the roles that take payments and the owner.
   const seesAccounts = canSeeAccounts(ctx.role);
+  // The payment log follows the payments API: the roles that take payments, and the owner.
+  const seesPayments = can(ctx.role, "payments:write") || can(ctx.role, "finance:read");
   const [balance, household] = seesAccounts
     ? await Promise.all([patientBalances(db, ctx.tenantId, [patient.id]).then((b) => b.get(patient.id) ?? 0), getHousehold(ctx.tenantId, patient.id)])
     : [null, null];
@@ -113,14 +121,17 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null },
       orderBy: { startsAt: "desc" },
       take: 300,
-      select: { id: true, startsAt: true, endsAt: true, status: true, kind: true, reason: true, room: true, doctorId: true, cancelReason: true },
+      select: { id: true, startsAt: true, endsAt: true, status: true, kind: true, reason: true, room: true, doctorId: true, cancelReason: true, createdById: true, createdAt: true, statusChangedAt: true },
     }),
     seesAccounts ? db.payment.groupBy({ by: ["kind"], where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null }, _sum: { amount: true } }) : Promise.resolve([]),
   ]);
-  const doctorIds = [...new Set(bookings.map((b) => b.doctorId).filter((d): d is string => Boolean(d)))];
-  const doctorNames = new Map(
-    (doctorIds.length ? await db.user.findMany({ where: { tenantId: ctx.tenantId, id: { in: doctorIds } }, select: { id: true, fullName: true, email: true } }) : []).map((u) => [u.id, u.fullName ?? u.email]),
-  );
+  // The doctors of the bookings and the people who made them, named in one read; who changed each last, from the audit log.
+  const staffIds = [...new Set(bookings.flatMap((b) => [b.doctorId, b.createdById]).filter((d): d is string => Boolean(d)))];
+  const [staff, lastChanges] = await Promise.all([
+    staffIds.length ? db.user.findMany({ where: { tenantId: ctx.tenantId, id: { in: staffIds } }, select: { id: true, fullName: true, email: true } }) : Promise.resolve([]),
+    lastChangesOf(ctx.tenantId, bookings.map((b) => b.id)),
+  ]);
+  const doctorNames = new Map(staff.map((u) => [u.id, u.fullName ?? u.email]));
   const live = (st: string) => (LIVE_STATUSES as readonly string[]).includes(st);
   const nextBooking = [...bookings].reverse().find((b) => b.startsAt.getTime() >= now.getTime() && live(b.status)) ?? null;
   const prevBooking = bookings.find((b) => b.startsAt.getTime() < now.getTime() && b.status !== "CANCELLED" && b.status !== "WAITLISTED") ?? null;
@@ -129,6 +140,30 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     completed: bookings.filter((b) => b.status === "COMPLETED").length,
     cancelled: bookings.filter((b) => b.status === "CANCELLED" || b.status === "NO_SHOW").length,
   };
+  const stamp = (d: Date) => `${formatDateInTz(d, timezone, { day: "2-digit", month: "short", year: "numeric" })} ${formatTimeInTz(d, timezone)}`;
+  const bookingRows: PatientBookingRow[] = bookings.map((b) => {
+    const change = lastChanges.get(b.id);
+    return {
+      id: b.id,
+      startsAt: b.startsAt.toISOString(),
+      endsAt: b.endsAt.toISOString(),
+      day: formatDateInTz(b.startsAt, timezone, { day: "2-digit", month: "short", year: "numeric" }),
+      time: `${formatTimeInTz(b.startsAt, timezone)} – ${formatTimeInTz(b.endsAt, timezone)}`,
+      status: b.status,
+      kind: b.kind,
+      reason: b.reason,
+      room: b.room,
+      doctorName: (b.doctorId && doctorNames.get(b.doctorId)) || null,
+      cancelReason: b.cancelReason,
+      created: { by: (b.createdById && doctorNames.get(b.createdById)) || null, on: stamp(b.createdAt) },
+      // A status changed before changes were recorded with a name (an import, an older booking) still shows when and to what.
+      updated: change
+        ? { by: change.by, on: stamp(change.at), what: change.what }
+        : b.statusChangedAt
+          ? { by: null, on: stamp(b.statusChangedAt), what: `Status: ${STATUS_LABEL[b.status]}` }
+          : null,
+    };
+  });
   const totalPaid = paidByKind.reduce((sum, p) => sum + (p.kind === "REFUND" ? -(p._sum.amount ?? 0) : (p._sum.amount ?? 0)), 0);
   const dayOf = (d: Date) => formatDateInTz(d, timezone, { day: "2-digit", month: "short", year: "numeric" });
   // The bookings ahead are on the "Next appointment" card; this list is only for what it cannot show
@@ -280,7 +315,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
       <Tabs
         defaultValue={
-          asked === "account" && seesAccounts ? "account" : asked === "timeline" || (asked === "visits" && patient.clinical) || asked === "documents" || asked === "procedures" || asked === "appointments" ? asked : "overview"
+          asked === "account" && seesAccounts ? "account" : asked === "timeline" || (asked === "visits" && patient.clinical) || asked === "documents" || asked === "procedures" || asked === "appointments" || (asked === "payments" && seesPayments) ? asked : "overview"
         }
       >
         <TabsList className="h-auto flex-wrap">
@@ -288,7 +323,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <TabsTrigger value="appointments">Appointments</TabsTrigger>
           <TabsTrigger value="timeline">Timeline</TabsTrigger>
           {patient.clinical ? <TabsTrigger value="visits">Visits &amp; consultations</TabsTrigger> : null}
-          <TabsTrigger value="procedures">Procedures &amp; payments</TabsTrigger>
+          <TabsTrigger value="procedures">Procedures</TabsTrigger>
+          {seesPayments ? <TabsTrigger value="payments">Payments</TabsTrigger> : null}
           {seesAccounts ? <TabsTrigger value="account">Account</TabsTrigger> : null}
           <TabsTrigger value="documents">Documents</TabsTrigger>
         </TabsList>
@@ -325,7 +361,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   </ul>
                 </Card>
               ) : null}
-              <PatientRecalls tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} archived={archived} />
+              {off.has("recalls") ? null : <PatientRecalls tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} archived={archived} />}
             </div>
 
             <div className="space-y-4 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
@@ -381,11 +417,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </Card>
               ) : null}
 
-              <PatientLabCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
-              <PatientConciergeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
-              <PatientQuotesCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
-              <PatientInstalmentsCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
-              <PatientInsuranceCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
+              {off.has("lab") ? null : <PatientLabCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
+              {off.has("concierge") ? null : <PatientConciergeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
+              {off.has("quotes") ? null : <PatientQuotesCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
+              {off.has("instalments") ? null : <PatientInstalmentsCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
+              {off.has("insurance") ? null : <PatientInsuranceCard tenantId={ctx.tenantId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
             </div>
 
             <div className="space-y-4 lg:col-start-3 lg:row-start-2">
@@ -405,13 +441,13 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   </Link>
                 ) : null}
               </Card>
-              <PatientLeadCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
+              {off.has("leads") ? null : <PatientLeadCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />}
               <PatientIntakeCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
             </div>
           </div>
         </TabsContent>
 
-        {/* Every booking the patient ever had, newest first, each in its status colour. */}
+        {/* The appointment before and the one ahead, then every booking the patient ever had, newest first, with who made and who last changed each. */}
         <TabsContent value="appointments">
           <div className="space-y-3">
             <dl className="grid grid-cols-3 gap-3">
@@ -431,55 +467,29 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </div>
               ))}
             </dl>
-            {bookings.length ? (
-              <Card className="overflow-hidden p-0">
-                <Table>
-                  <THead>
-                    <TR className="hover:bg-transparent">
-                      <TH>Day</TH>
-                      <TH>Status</TH>
-                      <TH className="hidden sm:table-cell">Doctor</TH>
-                      <TH className="hidden lg:table-cell">Room</TH>
-                      <TH>Type</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {bookings.map((b) => (
-                      <TR key={b.id}>
-                        <TD className="whitespace-nowrap tabular-nums">
-                          {dayOf(b.startsAt)}
-                          <span className="block text-xs text-muted-foreground">
-                            {formatTimeInTz(b.startsAt, timezone)} – {formatTimeInTz(b.endsAt, timezone)}
-                          </span>
-                        </TD>
-                        <TD>
-                          <AppointmentStatusBadge status={b.status} />
-                          {b.cancelReason ? <span className="mt-0.5 block max-w-[14rem] truncate text-xs text-muted-foreground" title={b.cancelReason}>{b.cancelReason}</span> : null}
-                        </TD>
-                        <TD className="hidden sm:table-cell">
-                          {b.doctorId && doctorNames.get(b.doctorId) ? <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{doctorNames.get(b.doctorId)}</span> : <span className="text-muted-foreground">—</span>}
-                        </TD>
-                        <TD className="hidden text-muted-foreground lg:table-cell">{b.room ?? "—"}</TD>
-                        <TD>
-                          <span className={cn("inline-block max-w-[16rem] truncate rounded px-1.5 py-0.5 align-middle text-xs font-medium", KIND_CHIP[b.kind])} dir="auto">
-                            {visitType(b)}
-                          </span>
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </Card>
-            ) : (
-              <EmptyState title="No appointment yet" hint="Bookings made for this patient appear here." />
-            )}
+            <PatientAppointments
+              rows={bookingRows}
+              previousId={prevBooking?.id ?? null}
+              nextId={nextBooking?.id ?? null}
+              patientName={patient.fullName}
+              timezone={timezone}
+              now={now.toISOString()}
+              canWrite={can(ctx.role, "appointments:write") && !archived}
+            />
           </div>
         </TabsContent>
 
-        {/* What was done and what was paid, with recording a procedure or taking a payment; `?pay=1` lands here. */}
+        {/* What was done, with recording a procedure. */}
         <TabsContent value="procedures">
-          <PatientFinanceCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} />
+          <PatientFinanceCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} section="procedures" />
         </TabsContent>
+
+        {/* What was paid: the invoices and the log of every payment, with taking one; `?pay=1` lands here. */}
+        {seesPayments ? (
+          <TabsContent value="payments">
+            <PatientFinanceCard tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} patientId={patient.id} canWrite={canWrite && !archived} section="payments" />
+          </TabsContent>
+        ) : null}
 
         <TabsContent value="timeline">
           <Card className="overflow-hidden p-0">

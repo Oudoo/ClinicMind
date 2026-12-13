@@ -144,7 +144,7 @@ export const CLINICAL: GuideArticle[] = [
       { text: "Open the plan from Treatment plans.", href: "/dashboard/quotes" },
       { text: "To accept in the clinic, click Sign in the clinic: the patient ticks what they accept, types their name, signs, and taps Accept and sign." },
       { text: "Or click Patient declined, add why if you want, and click Record the decline." },
-      { text: "Accepted treatments become Planned procedures: book the first one from the patient's Procedures & payments." },
+      { text: "Accepted treatments become Planned procedures: book the first one from the Procedures tab of the patient's record." },
     ],
     notes: ["Patients can also accept or decline from the WhatsApp link.", "There's no separate Convert button: accepting does it. Pay in instalments is offered under Paying for it."],
     access: { anyOf: ["quotes:write"], who: PLANS },
@@ -158,7 +158,7 @@ export const CLINICAL: GuideArticle[] = [
     keywords: ["procedure", "session", "course", "treatment", "charge"],
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
-      { text: "Open the patient's record and, in Procedures & payments, click Record a procedure.", href: "/dashboard/patients" },
+      { text: "Open the patient's record and, on the Procedures tab, click Record a procedure.", href: "/dashboard/patients" },
       { text: "Fill Item, Doctor, Date, Time, Price (EGP), any Discount and Notes, and a Deposit if one is paid. Click Record procedure." },
       { text: "A clinician clicks Sign, then Sign procedure." },
       { text: "For a course of sessions: Start → Start course, then Session done each visit, or Complete → Complete and sign." },

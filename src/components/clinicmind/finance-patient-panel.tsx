@@ -8,7 +8,8 @@ import { Plus, Receipt, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, EmptyState, SectionTitle } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
-import { formatDateInTz } from "@/lib/time";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { formatDateInTz, formatTimeInTz } from "@/lib/time";
 import { cn, formatNumber } from "@/lib/utils";
 import { RecordPaymentDialog } from "./payment-record-dialog";
 import { RecordProcedureDialog } from "./procedure-record-dialog";
@@ -16,6 +17,7 @@ import { ProcedureCancelButton, ProcedureSignButton, ProcedureStageButton, Proce
 import { stageShare } from "@/modules/finance/charges";
 import { PaymentVoidButton } from "./payment-void-button";
 import { CreateInvoiceButton } from "./invoice-actions";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 import { ProcedureCosts } from "./procedure-costs";
 import {
   KIND_LABELS,
@@ -38,13 +40,16 @@ const INVOICE_LABEL: Record<string, string> = { DRAFT: "Draft", ISSUED: "Issued"
 const INVOICE_TONE: Record<string, "default" | "warning" | "accent" | "success" | "danger"> = { DRAFT: "default", ISSUED: "warning", PART_PAID: "accent", PAID: "success", CANCELLED: "danger" };
 
 /**
- * The patient's procedures (treatment, date, doctor, price, status, balance)
- * and payments, with the actions each role may take: record a procedure,
- * start a course and cancel (patients:write), mark a session done or sign
- * (clinicians), record a payment (front desk, nurse, owner), void a payment
- * (owner).
+ * The patient's money, in two tabs that share one account: "Procedures" is the work
+ * (treatment, date, doctor, price, status, balance) and "Payments" is the money
+ * (invoices, then the log of every payment: when, receipt, kind, how, what for, how
+ * much, who took it; a voided one stays in the log, struck through). Each shows the
+ * actions the role may take: record a procedure, start a course and cancel
+ * (patients:write), mark a session done or sign (clinicians), record a payment (front
+ * desk, nurse, owner), void a payment (owner).
  */
 export function FinancePatientPanel({
+  section,
   patient,
   timezone,
   procedures,
@@ -62,6 +67,8 @@ export function FinancePatientPanel({
   canPay,
   canVoid,
 }: {
+  /** Which tab this is: the work done, or the invoices and the payment log. */
+  section: "procedures" | "payments";
   patient: { id: string; fullName: string };
   timezone: string;
   procedures: ProcedureItem[];
@@ -88,6 +95,8 @@ export function FinancePatientPanel({
 }) {
   const router = useRouter();
   const { toast } = useToast();
+  // A clinic that switched Invoices off sees the money itself here, not the invoices.
+  const invoicesOff = useHiddenModules().isOff("/dashboard/finance/invoices");
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // "Take N EGP" elsewhere (the schedule, the header) lands here with `?pay=1`: the payment opens straight away.
@@ -96,7 +105,8 @@ export function FinancePatientPanel({
     payAsked ? { kind: "payment", amount: payOwing(account, procedures) } : null,
   );
   const [allProcedures, setAllProcedures] = useState(false);
-  const [allPayments, setAllPayments] = useState(false);
+  // What was taken back is in the log but in no total.
+  const livePayments = payments ? payments.filter((p) => !p.voided) : null;
 
   const signed = procedures.filter((p) => p.status === "SIGNED");
   const started = procedures.filter((p) => p.status === "STARTED");
@@ -117,8 +127,9 @@ export function FinancePatientPanel({
     // Once per landing: the flag is gone after this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payAsked]);
-  const paid = account ? account.received : payments ? payments.reduce((s, p) => s + signedAmount(p), 0) : null;
+  const paid = account ? account.received : livePayments ? livePayments.reduce((s, p) => s + signedAmount(p), 0) : null;
   const date = (iso: string) => formatDateInTz(new Date(iso), timezone);
+  const dateTime = (iso: string) => `${formatDateInTz(new Date(iso), timezone)} ${formatTimeInTz(new Date(iso), timezone)}`;
   const choices: ProcedureChoice[] = procedures
     .filter((p) => p.status !== "CANCELLED")
     .map((p) => ({
@@ -133,13 +144,13 @@ export function FinancePatientPanel({
   };
 
   const shownProcedures = allProcedures ? procedures : procedures.slice(0, SHOWN);
-  const shownPayments = payments ? (allPayments ? payments : payments.slice(0, SHOWN)) : [];
+  const money = section === "payments";
 
   return (
     <Card id="money" className="scroll-mt-20 space-y-4">
       <SectionTitle
-        title="Procedures & payments"
-        description="What was done, what it cost and what is still owed."
+        title={money ? "Payments" : "Procedures"}
+        description={money ? "Every payment taken, the invoices and what is still owed." : "What was done, what it cost and what is still owed."}
         action={
           owing > 0 && canPay ? (
             <Button size="sm" variant="success" onClick={() => setDialog({ kind: "payment", amount: owing })}>
@@ -178,7 +189,7 @@ export function FinancePatientPanel({
 
       {canRecordProcedure || canPay ? (
         <div className="flex flex-wrap gap-2">
-          {canRecordProcedure ? (
+          {canRecordProcedure && !money ? (
             <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "procedure" })}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               Record a procedure
@@ -190,13 +201,13 @@ export function FinancePatientPanel({
               {owing > 0 ? "Take another amount" : "Take a payment"}
             </Button>
           ) : null}
-          {canVoid && (owing < 0 || (credit ?? 0) > 0) ? (
+          {money && canVoid && (owing < 0 || (credit ?? 0) > 0) ? (
             <Button size="sm" variant="danger-outline" onClick={() => setDialog({ kind: "refund" })}>
               <Undo2 className="h-4 w-4" aria-hidden="true" />
               Give a refund
             </Button>
           ) : null}
-          {canPay && billable && billable.count > 0 ? <CreateInvoiceButton patientId={patient.id} count={billable.count} total={billable.total} /> : null}
+          {money && canPay && !invoicesOff && billable && billable.count > 0 ? <CreateInvoiceButton patientId={patient.id} count={billable.count} total={billable.total} /> : null}
         </div>
       ) : null}
       {credit && credit > 0 ? (
@@ -205,6 +216,7 @@ export function FinancePatientPanel({
         </p>
       ) : null}
 
+      {money ? null : (
       <section aria-label="Procedures" className="space-y-2">
         <h3 className="data-label">Procedures</h3>
         {procedures.length ? (
@@ -311,8 +323,70 @@ export function FinancePatientPanel({
           </button>
         ) : null}
       </section>
+      )}
 
-      {invoices && invoices.length ? (
+      {money && payments ? (
+        <section aria-label="Payment log" className="space-y-2">
+          <h3 className="data-label">
+            Payment log <span className="font-normal tabular-nums text-muted-foreground">{payments.length}</span>
+          </h3>
+          {payments.length ? (
+            <div className="overflow-x-auto rounded-md border border-border">
+              <Table data-testid="payment-log">
+                <THead>
+                  <TR className="hover:bg-transparent">
+                    <TH>Date</TH>
+                    <TH>Receipt</TH>
+                    <TH>Type</TH>
+                    <TH>Method</TH>
+                    <TH>For</TH>
+                    <TH>Taken by</TH>
+                    <TH className="text-right">Amount (EGP)</TH>
+                    {canVoid ? <TH className="w-px" /> : null}
+                  </TR>
+                </THead>
+                <TBody>
+                  {payments.map((p) => {
+                    const amount = signedAmount(p);
+                    return (
+                      <TR key={p.id} className={p.voided ? "text-muted-foreground" : undefined}>
+                        <TD className="whitespace-nowrap tabular-nums">{dateTime(p.paidAt)}</TD>
+                        <TD className="whitespace-nowrap font-mono text-xs">
+                          {p.receiptNumber ?? (p.reference ? null : "—")}
+                          {p.reference ? <span className="block font-sans text-muted-foreground">Ref {p.reference}</span> : null}
+                        </TD>
+                        <TD>
+                          <span className="flex flex-wrap items-center gap-1">
+                            <Badge tone={p.voided ? "default" : KIND_TONE[p.kind]}>{KIND_LABELS[p.kind]}</Badge>
+                            {p.voided ? <Badge tone="danger">Voided</Badge> : null}
+                            {p.imported ? <Badge>POS import</Badge> : null}
+                          </span>
+                        </TD>
+                        <TD className="whitespace-nowrap">{METHOD_LABELS[p.method]}</TD>
+                        <TD className="min-w-[10rem]">
+                          {p.procedureLabel ?? <span className="text-muted-foreground">On account</span>}
+                          {p.note ? <span className="block text-xs text-muted-foreground">{p.note}</span> : null}
+                        </TD>
+                        <TD className="whitespace-nowrap">{p.takenBy ?? <span className="text-muted-foreground">Not recorded</span>}</TD>
+                        <TD className={cn("whitespace-nowrap text-right tabular-nums", p.voided ? "line-through" : amount < 0 ? "text-danger" : "font-medium")}>
+                          {amount < 0 ? "−" : ""}
+                          {formatNumber(Math.abs(amount))}
+                        </TD>
+                        {canVoid ? <TD>{p.voided ? null : <PaymentVoidButton paymentId={p.id} label={`${KIND_LABELS[p.kind]} of ${formatNumber(p.amount)} EGP on ${date(p.paidAt)}`} />}</TD> : null}
+                      </TR>
+                    );
+                  })}
+                </TBody>
+              </Table>
+            </div>
+          ) : (
+            <EmptyState title="No payments yet" hint={canPay ? "Record a deposit, a payment or the consultation fee." : "Payments appear once recorded."} />
+          )}
+          {payments.length >= 100 ? <p className="text-xs text-muted-foreground">The latest 100 payments. The Account tab has the whole ledger.</p> : null}
+        </section>
+      ) : null}
+
+      {money && !invoicesOff && invoices && invoices.length ? (
         <section aria-label="Invoices" className="space-y-2">
           <h3 className="data-label">Invoices</h3>
           <ul className="divide-y divide-border rounded-md border border-border">
@@ -336,51 +410,6 @@ export function FinancePatientPanel({
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-
-      {payments ? (
-        <section aria-label="Payments" className="space-y-2">
-          <h3 className="data-label">Payments</h3>
-          {payments.length ? (
-            <ul className="divide-y divide-border rounded-md border border-border">
-              {shownPayments.map((p) => {
-                const amount = signedAmount(p);
-                return (
-                  <li key={p.id} className="flex items-start justify-between gap-2 p-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone={KIND_TONE[p.kind]}>{KIND_LABELS[p.kind]}</Badge>
-                        <span className="text-xs text-muted-foreground">{METHOD_LABELS[p.method]}</span>
-                        {p.imported ? <Badge>POS import</Badge> : null}
-                      </div>
-                      <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
-                        <span className="tabular-nums whitespace-nowrap">{date(p.paidAt)}</span>
-                        {p.receiptNumber ? <span className="whitespace-nowrap font-mono">· {p.receiptNumber}</span> : null}
-                        {p.procedureLabel ? <span className="whitespace-nowrap">· {p.procedureLabel}</span> : null}
-                        {p.reference ? <span className="whitespace-nowrap font-mono">· {p.reference}</span> : null}
-                      </p>
-                      {p.note ? <p className="mt-0.5 text-xs">{p.note}</p> : null}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <span className={amount < 0 ? "text-sm tabular-nums text-danger" : "text-sm tabular-nums"}>
-                        {amount < 0 ? "−" : ""}
-                        {formatNumber(Math.abs(amount))}
-                      </span>
-                      {canVoid ? <PaymentVoidButton paymentId={p.id} label={`${KIND_LABELS[p.kind]} of ${formatNumber(p.amount)} EGP on ${date(p.paidAt)}`} /> : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState title="No payments yet" hint={canPay ? "Record a deposit, a payment or the consultation fee." : "Payments appear once recorded."} />
-          )}
-          {payments.length > SHOWN ? (
-            <button type="button" className="text-xs text-accent underline-offset-2 hover:underline" onClick={() => setAllPayments((v) => !v)}>
-              {allPayments ? "Show fewer" : `Show all ${payments.length}`}
-            </button>
-          ) : null}
         </section>
       ) : null}
 

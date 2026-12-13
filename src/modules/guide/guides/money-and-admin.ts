@@ -14,8 +14,8 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     keywords: ["pay", "cash", "card", "deposit", "refund", "receipt", "money"],
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
-      { text: "Open the patient's record and, on the Overview tab, find Procedures & payments.", href: "/dashboard/patients" },
-      { text: "Click Record a payment, or Pay balance on one procedure's row." },
+      { text: "Open the patient's record and go to the Payments tab.", href: "/dashboard/patients" },
+      { text: "Click Take a payment (the green button takes the whole balance), or Pay balance on a procedure's row on the Procedures tab." },
       { text: "Set the Kind, Method and Amount (EGP)." },
       { text: "Choose what it pays towards (an invoice, an instalment plan or a procedure) if you want. What is due fills in the amount." },
       { text: "Add a Reference or Note if needed, then click Record payment." },
@@ -36,7 +36,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     keywords: ["invoice", "bill", "unbilled", "print invoice", "credit note"],
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
-      { text: "Open the patient's record and, in Procedures & payments, click Invoice … unbilled.", href: "/dashboard/patients" },
+      { text: "Open the patient's record and, on the Payments tab, click Invoice … unbilled.", href: "/dashboard/patients" },
       { text: "In the draft, set the Language or Discount a line if needed." },
       { text: "Click Issue invoice and confirm." },
       { text: "Click Send on WhatsApp, or Print." },

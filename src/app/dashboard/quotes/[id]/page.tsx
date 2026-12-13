@@ -117,7 +117,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
                 ))}
               </ul>
               <p className="text-xs text-muted-foreground">
-                On the patient&apos;s page under Procedures &amp; payments; book them from there or from the recall list.
+                On the Procedures tab of the patient&apos;s page; book them from there or from the recall list.
               </p>
             </div>
           ) : null}

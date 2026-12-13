@@ -99,6 +99,10 @@ export interface PaymentItem {
   imported: boolean;
   /** Its receipt (or refund voucher) number at the branch. */
   receiptNumber?: string | null;
+  /** Who recorded it (null when it carries no name: an import). */
+  takenBy?: string | null;
+  /** Taken back by the owner: kept in the log, struck through, and counted nowhere. */
+  voided?: boolean;
 }
 
 /** One of the patient's invoices, as their finance card lists it. */

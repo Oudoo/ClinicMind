@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { UserRole } from "@prisma/client";
 import { can } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
@@ -24,7 +25,27 @@ import { toPriceOptions, type InvoiceItem, type PaymentItem, type ProcedureItem 
  * signing consultations:sign, recording a payment payments:write, voiding a
  * payment the owner (tenant:manage).
  */
-export async function PatientFinanceCard({ tenantId, role, patientId, canWrite }: { tenantId: string; userId: string | null; role: UserRole; patientId: string; canWrite: boolean }) {
+export async function PatientFinanceCard({
+  tenantId,
+  role,
+  patientId,
+  canWrite,
+  section,
+}: {
+  tenantId: string;
+  userId: string | null;
+  role: UserRole;
+  patientId: string;
+  canWrite: boolean;
+  /** Which half the tab shows: the work done, or the money (invoices and the payment log). */
+  section: "procedures" | "payments";
+}) {
+  const props = await loadFinance(tenantId, role, patientId, canWrite);
+  return props ? <FinancePatientPanel {...props} section={section} /> : null;
+}
+
+/** Read once per page, whichever of the two tabs asks: both show the same account. */
+const loadFinance = cache(async (tenantId: string, role: UserRole, patientId: string, canWrite: boolean) => {
   if (!can(role, "patients:read")) return null;
   const seesPayments = can(role, "payments:write") || can(role, "finance:read");
   const canPay = canWrite && can(role, "payments:write");
@@ -33,7 +54,8 @@ export async function PatientFinanceCard({ tenantId, role, patientId, canWrite }
     db.patient.findFirst({ where: { id: patientId, tenantId }, select: { id: true, fullName: true } }),
     getTenantTimezone(tenantId),
     listProcedures(tenantId, { patientId, page: 1, pageSize: 100 }),
-    seesPayments ? listPayments(tenantId, { patientId, includeVoided: false, page: 1, pageSize: 100 }) : Promise.resolve(null),
+    // The log keeps what was taken back too, marked as such.
+    seesPayments ? listPayments(tenantId, { patientId, includeVoided: true, page: 1, pageSize: 100 }) : Promise.resolve(null),
     canRecordProcedure ? listTreatments(tenantId) : Promise.resolve([]),
     canRecordProcedure ? listReportDoctors(tenantId) : Promise.resolve([]),
     canRecordProcedure ? listPriceList(tenantId) : Promise.resolve(null),
@@ -69,6 +91,8 @@ export async function PatientFinanceCard({ tenantId, role, patientId, canWrite }
     quoteNumber: p.quoteItem?.quote.number ?? null,
     ...(costs ? { materials: (p.priceItem?.materialCost ?? 0) * Math.max(1, p.quantity), costs: costs.get(p.id) ?? [] } : {}),
   }));
+  const takerIds = payments ? [...new Set(payments.payments.map((p) => p.createdById).filter((id): id is string => Boolean(id)))] : [];
+  const takers = new Map((takerIds.length ? await db.user.findMany({ where: { tenantId, id: { in: takerIds } }, select: { id: true, fullName: true, email: true } }) : []).map((u) => [u.id, u.fullName ?? u.email]));
   const paymentItems: PaymentItem[] | null = payments
     ? payments.payments.map((p) => ({
         id: p.id,
@@ -83,30 +107,31 @@ export async function PatientFinanceCard({ tenantId, role, patientId, canWrite }
         procedureLabel: p.procedure?.treatment.name ?? null,
         imported: Boolean(p.importBatchId),
         receiptNumber: p.receiptNumber,
+        takenBy: (p.createdById && takers.get(p.createdById)) || null,
+        voided: p.deletedAt !== null,
       }))
     : null;
   const invoiceItems: InvoiceItem[] | null = invoices
     ? invoices.invoices.map((i) => ({ id: i.id, number: i.number, status: i.status, total: i.total, paid: i.paid, writtenOff: i.writtenOff, date: i.issuedAt ?? i.createdAt }))
     : null;
 
-  return (
-    <FinancePatientPanel
-      patient={{ id: patient.id, fullName: patient.fullName }}
-      timezone={timezone}
-      procedures={procedureItems}
-      payments={paymentItems}
-      invoices={invoiceItems}
-      billable={billable ? { count: billable.charges.length, total: billable.total } : null}
-      credit={position ? position.credit : null}
-      account={position ? { billed: position.billed, received: position.received, balance: position.balance, claimed: position.claimed } : null}
-      discountLimit={discountLimit}
-      treatments={treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount, courseSessions: t.courseSessions }))}
-      priceItems={prices ? toPriceOptions(prices.items) : []}
-      doctors={doctors}
-      canRecordProcedure={canRecordProcedure}
-      canSign={canWrite && can(role, "consultations:sign")}
-      canPay={canPay}
-      canVoid={can(role, "tenant:manage")}
-    />
-  );
-}
+  return {
+    patient: { id: patient.id, fullName: patient.fullName },
+    timezone: timezone,
+    procedures: procedureItems,
+    payments: paymentItems,
+    invoices: invoiceItems,
+    billable: billable ? { count: billable.charges.length, total: billable.total } : null,
+    credit: position ? position.credit : null,
+    account: position ? { billed: position.billed, received: position.received, balance: position.balance, claimed: position.claimed } : null,
+    discountLimit: discountLimit,
+    treatments: treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount, courseSessions: t.courseSessions })),
+    priceItems: prices ? toPriceOptions(prices.items) : [],
+    doctors: doctors,
+    canRecordProcedure: canRecordProcedure,
+    canSign: canWrite && can(role, "consultations:sign"),
+    canPay: canPay,
+    canVoid: can(role, "tenant:manage"),
+  };
+});
+
