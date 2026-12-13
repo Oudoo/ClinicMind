@@ -132,6 +132,28 @@ test.describe("signed-in clinic owner", () => {
     await page.screenshot({ path: "e2e/artifacts/family-statement.png", fullPage: true });
   });
 
+  test("filters the board and the calendar by dates, splits a patient's procedures from the payment log, and lists the modules", async ({ page }) => {
+    await page.goto("/dashboard?range=custom&from=2026-01-01&to=2026-01-03");
+    await expect(page.getByTestId("board-filters")).toBeVisible();
+    await expect(page.getByTestId("board-range")).toHaveText(/01 Jan – 03 Jan 2026/);
+    await page.goto("/dashboard/appointments?view=list&from=2026-01-01&to=2026-01-03");
+    await expect(page.getByTestId("calendar-range")).toBeVisible();
+
+    await page.goto("/dashboard/patients?q=Sherif%20Hany");
+    await page.getByRole("link", { name: "Sherif Hany", exact: true }).first().click();
+    await page.getByRole("tab", { name: "Appointments" }).click();
+    await expect(page.getByTestId("patient-prev-next")).toContainText("Previous appointment");
+    await expect(page.getByTestId("patient-prev-next")).toContainText("Upcoming appointment");
+    await page.getByRole("tab", { name: "Payments" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText("Every payment taken");
+    await page.getByRole("tab", { name: "Procedures" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText("What was done");
+
+    await page.goto("/dashboard/settings?tab=modules");
+    await expect(page.getByTestId("modules-settings")).toBeVisible();
+    await expect(page.getByTestId("modules-group-clinical")).toContainText("Evidence library");
+  });
+
   test("the assistant answers from the clinic's records", async ({ page }) => {
     await page.goto("/dashboard/assistant");
     const input = page.getByPlaceholder(/ask/i);

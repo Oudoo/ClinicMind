@@ -73,7 +73,9 @@ const PAYERS = [
     phone: "+20 2 2525 1188",
     email: "benefits@papyrus-software.example",
     paymentDays: 30,
-    contract: { reference: "Staff medical scheme 2026", from: "03-01", yearsBack: 0, discountPct: 0, copayPct: 0, annualLimit: 25_000, approvalAbove: null },
+    // Began the year before, like the network: the demo's work spans the last twelve months, and a scheme that
+    // started this March left its members with no covered work (so no claim) whenever theirs fell before it.
+    contract: { reference: "Staff medical scheme", from: "03-01", yearsBack: 1, discountPct: 0, copayPct: 0, annualLimit: 25_000, approvalAbove: null },
     rules: [
       { category: "laser", covered: false },
       { category: "injectables", covered: false },

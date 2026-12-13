@@ -218,6 +218,7 @@ async function main() {
   let visitCount = 0;
   let pendingCount = 0;
   const timeline: Prisma.TimelineEventCreateManyInput[] = [];
+  const statusChanges: Prisma.AuditLogCreateManyInput[] = [];
   const todayKey = JSON.stringify(calendarDay(0));
 
   // Two patients keep nothing booked from a month back: the plans they accept wait on the recall list
@@ -261,19 +262,33 @@ async function main() {
         status = chance(0.55) ? "CONFIRMED" : chance(0.08) ? "WAITLISTED" : "SCHEDULED";
       }
       const source: ChannelType = pick(["WHATSAPP", "WHATSAPP", "WHATSAPP", "VOICE", "IN_PERSON", "WEB_CHAT"]);
+      const createdById = pick(staff).id;
+      const statusChangedAt = status === "SCHEDULED" ? null : new Date(Math.min(Date.now(), startsAt.getTime()));
       const appt = await db.appointment.create({
         data: {
           tenantId: tenant.id, clinicId, patientId: patient.id, doctorId: doctor.id, room, kind,
           startsAt, endsAt, status, reason, source, cancelReason,
           confirmedAt: status === "CONFIRMED" || status === "CHECKED_IN" || status === "IN_PROGRESS" || status === "COMPLETED" ? new Date(startsAt.getTime() - 86_400_000) : null,
           checkedInAt: status === "CHECKED_IN" || status === "IN_PROGRESS" || status === "COMPLETED" ? new Date(startsAt.getTime() - 5 * 60_000) : null,
-          statusChangedAt: status === "SCHEDULED" ? null : new Date(Math.min(Date.now(), startsAt.getTime())),
-          createdById: pick(staff).id,
+          statusChangedAt,
+          createdById,
           createdAt: new Date(startsAt.getTime() - between(1, 14) * 86_400_000),
         },
         select: { id: true },
       });
       appointmentCount++;
+      // Who moved it to where it stands: the doctor for a visit that took place, the person who booked it otherwise.
+      if (statusChangedAt) {
+        statusChanges.push({
+          tenantId: tenant.id,
+          actorId: status === "COMPLETED" || status === "IN_PROGRESS" ? doctor.id : createdById,
+          action: "appointment.transition",
+          entity: "Appointment",
+          entityId: appt.id,
+          after: { status, cancelReason },
+          createdAt: statusChangedAt,
+        });
+      }
       if (status !== "CANCELLED" && status !== "NO_SHOW" && status !== "WAITLISTED") {
         busyUntil.set(doctor.id, endsAt.getTime());
         busyUntil.set(room, endsAt.getTime());
@@ -344,6 +359,7 @@ async function main() {
   }
 
   await db.timelineEvent.createMany({ data: timeline });
+  await db.auditLog.createMany({ data: statusChanges });
 
   // ── AI activity ──────────────────────────────────────────────────────────
   const prompts = ["Which transplant patients are due their month 3 photo set?", "Summarise today's appointments", "Patients on isotretinoin who missed follow-ups", "Compare melasma progress for patients on tranexamic acid"];
