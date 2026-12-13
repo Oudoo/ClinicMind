@@ -1,24 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, Field, inputClass } from "@/components/ui/field";
 import { announceAuthChange } from "@/lib/auth/browser-session";
 
-/** E-mail + password sign-in. Posts to /api/auth/login and follows `redirectTo`. */
+const noSubscribe = () => () => {};
+
+/**
+ * E-mail + password sign-in. Posts to /api/auth/login and follows `redirectTo`.
+ *
+ * Until the page's scripts have taken over, a press on Sign in would make the browser send the
+ * form itself, as a GET, with the password in the address. So the button stays disabled until
+ * then (and the form says POST, in case). The fields are read from the form when it is sent,
+ * not kept in state: what someone types while the page is still loading stays as typed.
+ */
 export function LoginForm({ next, tenantHint }: { next: string | null; tenantHint: string }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [tenant, setTenant] = useState(tenantHint);
+  const ready = useSyncExternalStore(noSubscribe, () => true, () => false);
   const [askTenant, setAskTenant] = useState(Boolean(tenantHint));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending) return;
+    const form = new FormData(e.currentTarget);
+    const field = (name: string) => String(form.get(name) ?? "");
+    const email = field("email").trim();
+    const password = field("password");
+    const tenant = field("tenant");
     setPending(true);
     setError(null);
     try {
@@ -65,7 +77,7 @@ export function LoginForm({ next, tenantHint }: { next: string | null; tenantHin
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <form onSubmit={onSubmit} method="post" action="/login" className="space-y-4" noValidate>
       {error ? <Alert>{error}</Alert> : null}
 
       <Field label="E-mail" htmlFor="email">
@@ -76,8 +88,6 @@ export function LoginForm({ next, tenantHint }: { next: string | null; tenantHin
           autoComplete="username"
           required
           autoFocus
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
           className={inputClass}
         />
       </Field>
@@ -89,8 +99,6 @@ export function LoginForm({ next, tenantHint }: { next: string | null; tenantHin
           type="password"
           autoComplete="current-password"
           required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
           className={inputClass}
         />
       </Field>
@@ -106,14 +114,13 @@ export function LoginForm({ next, tenantHint }: { next: string | null; tenantHin
             name="tenant"
             type="text"
             autoComplete="organization"
-            value={tenant}
-            onChange={(e) => setTenant(e.target.value)}
+            defaultValue={tenantHint}
             className={inputClass}
           />
         </Field>
       ) : null}
 
-      <Button type="submit" size="lg" className="w-full" disabled={pending}>
+      <Button type="submit" size="lg" className="w-full" disabled={pending || !ready}>
         <LogIn className="h-4 w-4" />
         {pending ? "Signing in…" : "Sign in"}
       </Button>
