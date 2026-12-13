@@ -14,6 +14,7 @@ import { countWaitingList, getTenantTimezone, getWorkingHours, listAppointments,
 import { toAppointmentDTO } from "@/modules/appointments/dto";
 import { withDepositsDue } from "@/modules/appointments/deposits";
 import { clinicDayLabel } from "@/modules/appointments/rules";
+import { resolveRange } from "@/modules/appointments/date-range";
 import { withPatientBalances } from "@/modules/finance/ledger";
 import { AppointmentCalendar, type CalendarView } from "@/components/clinicmind/appointment-calendar";
 
@@ -22,17 +23,17 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Appointments" };
 
 /**
- * `/dashboard/appointments?view=day|week|list|waiting&date=YYYY-MM-DD&doctorId=`
+ * `/dashboard/appointments?view=day|week|list|waiting&date=YYYY-MM-DD&doctorId=&from=YYYY-MM-DD&to=YYYY-MM-DD`
  *
  * The day is a time grid (a column per doctor or room), the week a column per day, the list
- * the month of the chosen day as a table. Boundaries follow the clinic's timezone (first
+ * the month of the chosen day as a table, or any two dates (`from`, `to`) when both are given. Boundaries follow the clinic's timezone (first
  * clinic of the tenant); the week starts on Saturday. It opens on today. The waiting list is
  * everyone waiting for a time from today on, whatever day is chosen.
  */
 export default async function AppointmentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; date?: string; doctorId?: string }>;
+  searchParams: Promise<{ view?: string; date?: string; doctorId?: string; from?: string; to?: string }>;
 }) {
   const params = await searchParams;
   const ctx = await getActingContext();
@@ -41,7 +42,9 @@ export default async function AppointmentsPage({
   const timezone = await getTenantTimezone(ctx.tenantId);
   const view: CalendarView = params.view === "week" ? "week" : params.view === "list" ? "list" : params.view === "waiting" ? "waiting" : "day";
   const now = new Date();
-  const anchor = (params.date ? fromDateKey(params.date, timezone) : null) ?? startOfDayInTz(now, timezone);
+  // The list between two chosen dates instead of a whole month.
+  const custom = view === "list" && params.from && params.to && fromDateKey(params.from, timezone) && fromDateKey(params.to, timezone) ? resolveRange({ range: "custom", from: params.from, to: params.to }, now, timezone) : null;
+  const anchor = custom?.from ?? (params.date ? fromDateKey(params.date, timezone) : null) ?? startOfDayInTz(now, timezone);
   const doctorFilter = params.doctorId?.trim().slice(0, 64) || undefined;
 
   const anchorKey = dateKeyInTz(anchor, timezone);
@@ -50,9 +53,12 @@ export default async function AppointmentsPage({
   const nextMonth = fromDateKey(`${dateKeyInTz(addDays(monthStart, 32, timezone), timezone).slice(0, 7)}-01`, timezone) ?? addDays(monthStart, 31, timezone);
   const prevMonth = fromDateKey(`${dateKeyInTz(addDays(monthStart, -1, timezone), timezone).slice(0, 7)}-01`, timezone) ?? addDays(monthStart, -30, timezone);
 
-  const rangeStart = view === "week" ? startOfWeekInTz(anchor, timezone) : view === "list" ? monthStart : anchor;
+  const rangeStart = custom ? custom.from : view === "week" ? startOfWeekInTz(anchor, timezone) : view === "list" ? monthStart : anchor;
   const dayCount = view === "week" ? 7 : 1;
-  const rangeEnd = view === "list" ? endOfDayInTz(addDays(nextMonth, -1, timezone), timezone) : endOfDayInTz(addDays(rangeStart, dayCount - 1, timezone), timezone);
+  const rangeEnd = custom ? custom.to : view === "list" ? endOfDayInTz(addDays(nextMonth, -1, timezone), timezone) : endOfDayInTz(addDays(rangeStart, dayCount - 1, timezone), timezone);
+  // The arrows move a custom stretch by its own length.
+  const customDays = custom ? Math.round((fromDateKey(custom.toKey, timezone)!.getTime() - custom.from.getTime()) / 86_400_000) + 1 : 0;
+  const shifted = (by: number) => (custom ? { from: dateKeyInTz(addDays(custom.from, by, timezone), timezone), to: dateKeyInTz(addDays(fromDateKey(custom.toKey, timezone)!, by, timezone), timezone) } : undefined);
 
   const [appointments, waiting, waitingCount, doctors, hours] = await Promise.all([
     view === "waiting" ? [] : listAppointments(ctx.tenantId, { from: rangeStart, to: rangeEnd, doctorId: doctorFilter, ...(view === "list" ? { limit: 2000 } : {}) }),
@@ -76,7 +82,9 @@ export default async function AppointmentsPage({
 
   const step = dayCount;
   const rangeLabel =
-    view === "week"
+    custom
+      ? custom.label
+      : view === "week"
       ? `${formatDateInTz(rangeStart, timezone, { day: "2-digit", month: "short" })} – ${formatDateInTz(rangeEnd, timezone)}`
       : view === "list"
         ? formatDateInTz(monthStart, timezone, { month: "long", year: "numeric" })
@@ -105,7 +113,9 @@ export default async function AppointmentsPage({
         prev: dateKeyInTz(view === "list" ? prevMonth : addDays(anchor, -step, timezone), timezone),
         next: dateKeyInTz(view === "list" ? nextMonth : addDays(anchor, step, timezone), timezone),
         today: dateKeyInTz(now, timezone),
+        ...(custom ? { prevRange: shifted(-customDays), nextRange: shifted(customDays) } : {}),
       }}
+      customRange={custom ? { from: custom.fromKey, to: custom.toKey } : null}
       canWrite={can(ctx.role, "appointments:write")}
       canPay={can(ctx.role, "payments:write")}
       canManage={can(ctx.role, "users:manage")}

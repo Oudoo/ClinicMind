@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, ChevronLeft, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
@@ -20,6 +20,7 @@ import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visua
 import { isReschedulable, STATUS_LABEL, transitionLabel, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
 import { AppointmentDayGrid, type GridColumn } from "./appointment-day-grid";
 import { AppointmentStatusBadge } from "./appointment-status";
+import { AppointmentStatusDialog } from "./appointment-status-dialog";
 import { CancelAppointmentDialog } from "./appointment-cancel-dialog";
 import { NewAppointmentDialog } from "./appointment-new-dialog";
 import { NoShowDialog } from "./appointment-no-show-dialog";
@@ -62,7 +63,9 @@ export interface AppointmentCalendarProps {
   hours: WorkingHours;
   /** Current doctor filter ("" for all). */
   doctorId: string;
-  nav: { prev: string; next: string; today: string };
+  nav: { prev: string; next: string; today: string; prevRange?: { from: string; to: string }; nextRange?: { from: string; to: string } };
+  /** The list between two chosen dates (`YYYY-MM-DD`) rather than a whole month. */
+  customRange?: { from: string; to: string } | null;
   canWrite: boolean;
   /** May take a payment for a visit (payments:write). */
   canPay?: boolean;
@@ -95,6 +98,7 @@ function Calendar({
   hours,
   doctorId,
   nav,
+  customRange = null,
   canWrite,
   canPay = false,
   canManage = false,
@@ -119,6 +123,7 @@ function Calendar({
   const [bookTarget, setBookTarget] = useState<AppointmentDTO | null>(null);
   const [notesTarget, setNotesTarget] = useState<AppointmentDTO | null>(null);
   const [payTarget, setPayTarget] = useState<AppointmentDTO | null>(null);
+  const [statusTarget, setStatusTarget] = useState<AppointmentDTO | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   // The clock the list is read against: the server's at first, then kept moving on the
@@ -131,13 +136,40 @@ function Calendar({
     return () => window.clearInterval(timer);
   }, [renderedAt]);
 
-  const href = (overrides: Partial<{ view: CalendarView; date: string; doctorId: string }>) => {
-    const next = { view, date: anchorKey, doctorId, ...overrides };
+  // `range: null` leaves a custom stretch (back to the month); another view never carries one.
+  const href = (overrides: Partial<{ view: CalendarView; date: string; doctorId: string; range: { from: string; to: string } | null }>) => {
+    const next = { view, date: anchorKey, doctorId, range: customRange, ...overrides };
     const params = new URLSearchParams();
     params.set("view", next.view);
-    params.set("date", next.date);
+    params.set("date", next.range && next.view === "list" ? next.range.from : next.date);
     if (next.doctorId) params.set("doctorId", next.doctorId);
+    if (next.range && next.view === "list") {
+      params.set("from", next.range.from);
+      params.set("to", next.range.to);
+    }
     return `/dashboard/appointments?${params.toString()}`;
+  };
+
+  // "Go to date": typed a digit at a time, the field passes through dates nobody means (the year 0202),
+  // so it waits for a pause and a believable year; leaving the field or Enter goes at once.
+  const dateRef = useRef<HTMLInputElement>(null);
+  const dateTimer = useRef<number | null>(null);
+  useEffect(() => {
+    const el = dateRef.current;
+    if (el && document.activeElement !== el) el.value = anchorKey;
+  }, [anchorKey]);
+  useEffect(
+    () => () => {
+      if (dateTimer.current) window.clearTimeout(dateTimer.current);
+    },
+    [],
+  );
+  const goToDate = (value: string, wait: number) => {
+    if (dateTimer.current) window.clearTimeout(dateTimer.current);
+    const year = Number(value.slice(0, 4));
+    if (value === anchorKey || !fromDateKey(value, timezone) || year < 2000 || year > 2100) return;
+    const target = href({ date: value, range: null });
+    dateTimer.current = window.setTimeout(() => router.push(target), wait);
   };
 
   async function transition(appointment: AppointmentDTO, status: AppointmentStatus) {
@@ -198,7 +230,8 @@ function Calendar({
     const key = dateKeyInTz(new Date(a.startsAt), timezone);
     byDay.set(key, [...(byDay.get(key) ?? []), a]);
   }
-  const unit = view === "list" ? "month" : view;
+  const unit = customRange ? "dates" : view === "list" ? "month" : view;
+  const period = customRange ? "these dates" : "the month";
   const group = (list: readonly VisualStatus[]) => list.reduce((n, s) => n + (counts.get(s) ?? 0), 0);
 
   return (
@@ -210,17 +243,34 @@ function Calendar({
         ) : (
           <nav aria-label="Date navigation" className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center overflow-hidden rounded-lg border border-border bg-card">
-              <Link href={href({ date: nav.prev })} aria-label={`Previous ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
+              <Link href={href(nav.prevRange ? { range: nav.prevRange } : { date: nav.prev })} aria-label={`Previous ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
                 <ChevronLeft className="h-4 w-4" />
               </Link>
-              <Link href={href({ date: nav.today })} className="flex h-9 items-center border-x border-border px-3 text-sm font-medium text-accent hover:bg-muted">
+              <Link href={href({ date: nav.today, range: null })} className="flex h-9 items-center border-x border-border px-3 text-sm font-medium text-accent hover:bg-muted">
                 Today
               </Link>
-              <Link href={href({ date: nav.next })} aria-label={`Next ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
+              <Link href={href(nav.nextRange ? { range: nav.nextRange } : { date: nav.next })} aria-label={`Next ${unit}`} className="flex h-9 w-9 items-center justify-center hover:bg-muted">
                 <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
             <h2 className="ml-1 font-display text-xl font-medium tracking-[-0.01em] text-accent">{rangeLabel}</h2>
+            {/* Straight to any day: the arrows are for the next one, this is for the one three months away. */}
+            {customRange ? null : (
+            <Input
+              ref={dateRef}
+              type="date"
+              aria-label="Go to date"
+              title="Go to date"
+              defaultValue={anchorKey}
+              onChange={(e) => goToDate(e.target.value, 800)}
+              onBlur={(e) => goToDate(e.target.value, 0)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") goToDate(e.currentTarget.value, 0);
+              }}
+              className="h-9 w-40 bg-card"
+              data-testid="calendar-date"
+            />
+            )}
           </nav>
         )}
 
@@ -270,6 +320,16 @@ function Calendar({
           ) : null}
         </div>
       </div>
+
+      {/* The list between any two dates, instead of a whole month. */}
+      {view === "list" ? (
+        <RangeForm
+          key={customRange ? `${customRange.from}:${customRange.to}` : "month"}
+          range={customRange}
+          onApply={(range) => router.push(href({ range }))}
+          monthHref={customRange ? href({ range: null, date: customRange.from }) : null}
+        />
+      ) : null}
 
       {/* The colours, named: each is also a switch that takes its bookings out of view. */}
       <div className={cn("flex flex-wrap items-center gap-1.5", view === "waiting" && "hidden")} role="group" aria-label="Statuses shown" data-testid="status-legend">
@@ -392,7 +452,7 @@ function Calendar({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* The month in three numbers, as the desk counts it. */}
+          {/* The month (or the chosen dates) in three numbers, as the desk counts it. */}
           <dl className="grid grid-cols-3 gap-3" data-testid="list-counters">
             {(
               [
@@ -459,10 +519,10 @@ function Calendar({
                   })}
                 </TBody>
               </Table>
-              {appointments.length >= 2000 ? <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">Showing the first 2,000 of the month. Choose a doctor to narrow it.</p> : null}
+              {appointments.length >= 2000 ? <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">Showing the first 2,000 of {period}. Choose a doctor or fewer days to narrow it.</p> : null}
             </div>
           ) : (
-            <EmptyState title={appointments.length ? "Every status is hidden" : "Nothing booked this month"} hint={appointments.length ? "Press a colour above to bring its bookings back." : undefined} />
+            <EmptyState title={appointments.length ? "Every status is hidden" : customRange ? "Nothing booked on these dates" : "Nothing booked this month"} hint={appointments.length ? "Press a colour above to bring its bookings back." : undefined} />
           )}
         </div>
       )}
@@ -484,6 +544,7 @@ function Calendar({
               onNoShow={from(setNoShowTarget)}
               onReschedule={from(setRescheduleTarget)}
               onNotes={from(setNotesTarget)}
+              onStatus={from(setStatusTarget)}
               {...(canPay ? { onPay: from(setPayTarget) } : {})}
             />
           </DialogContent>
@@ -542,6 +603,23 @@ function Calendar({
           onDone={(appointment) => {
             setNoShowTarget(null);
             toast({ title: `${appointment.patient.fullName} · ${STATUS_LABEL.NO_SHOW}`, tone: "success" });
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {statusTarget ? (
+        <AppointmentStatusDialog
+          key={statusTarget.id}
+          appointment={{ id: statusTarget.id, status: statusTarget.status, startsAt: statusTarget.startsAt, endsAt: statusTarget.endsAt, patientName: statusTarget.patient.fullName, doctorName: statusTarget.doctor?.fullName ?? null }}
+          timezone={timezone}
+          now={now}
+          onOpenChange={(open) => {
+            if (!open) setStatusTarget(null);
+          }}
+          onDone={(status) => {
+            toast({ title: `${statusTarget.patient.fullName} · ${STATUS_LABEL[status]}`, tone: "success" });
+            setStatusTarget(null);
             router.refresh();
           }}
         />
@@ -646,6 +724,7 @@ function BookingPanel({
   onNoShow,
   onReschedule,
   onNotes,
+  onStatus,
   onPay,
 }: {
   appointment: AppointmentDTO;
@@ -658,6 +737,7 @@ function BookingPanel({
   onNoShow: (a: AppointmentDTO) => void;
   onReschedule: (a: AppointmentDTO) => void;
   onNotes: (a: AppointmentDTO) => void;
+  onStatus: (a: AppointmentDTO) => void;
   onPay?: (a: AppointmentDTO) => void;
 }) {
   const status = visualStatus(a, now);
@@ -714,6 +794,12 @@ function BookingPanel({
             Notes{a.notesCount ? ` (${a.notesCount})` : ""}
           </Button>
         ) : null}
+        {/* Every status the booking may be given, corrections included (a wrong press put right). */}
+        {canWrite ? (
+          <Button type="button" variant="outline" onClick={() => onStatus(a)}>
+            Change status
+          </Button>
+        ) : null}
         <Button asChild variant="outline">
           <Link href={`/dashboard/patients/${a.patientId}`}>Patient record</Link>
         </Button>
@@ -733,5 +819,38 @@ function BookingPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The list's two dates: typed here, applied together; "Whole month" goes back to the month. */
+function RangeForm({ range, onApply, monthHref }: { range: { from: string; to: string } | null; onApply: (range: { from: string; to: string }) => void; monthHref: string | null }) {
+  const [dates, setDates] = useState({ from: range?.from ?? "", to: range?.to ?? "" });
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-card px-3 py-2.5"
+      data-testid="calendar-range"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dates.from && dates.to) onApply(dates.from <= dates.to ? dates : { from: dates.to, to: dates.from });
+      }}
+    >
+      <span className="data-label self-center pr-1">Custom dates</span>
+      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        From
+        <Input type="date" aria-label="From" required value={dates.from} onChange={(e) => setDates((d) => ({ ...d, from: e.target.value }))} className="h-9 w-40" />
+      </label>
+      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        To
+        <Input type="date" aria-label="To" required value={dates.to} onChange={(e) => setDates((d) => ({ ...d, to: e.target.value }))} className="h-9 w-40" />
+      </label>
+      <Button type="submit" variant="outline" disabled={!dates.from || !dates.to}>
+        Show these dates
+      </Button>
+      {monthHref ? (
+        <Link href={monthHref} className="inline-flex h-9 items-center px-2 text-sm font-medium text-accent hover:underline">
+          Whole month
+        </Link>
+      ) : null}
+    </form>
   );
 }

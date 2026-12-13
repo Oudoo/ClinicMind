@@ -11,12 +11,13 @@ import { formatNumber } from "@/lib/utils";
 import { NextAppointmentHero } from "@/components/clinicmind/next-appointment-hero";
 import { AttentionCard } from "@/components/clinicmind/attention-card";
 import { TodayBoard } from "@/components/clinicmind/today-board";
-import { endOfDayInTz, startOfDayInTz } from "@/lib/time";
-import { getTenantTimezone, listAppointments } from "@/modules/appointments/service";
+import { getTenantTimezone, listAppointments, listStaff } from "@/modules/appointments/service";
+import { resolveRange } from "@/modules/appointments/date-range";
 import { toAppointmentDTO } from "@/modules/appointments/dto";
 import { withDepositsDue } from "@/modules/appointments/deposits";
 import { listInvoices } from "@/modules/finance/invoices";
 import { daySummaryText } from "@/modules/appointments/day-summary";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,18 @@ function statsFor(role: UserRole): { lead: StatKey[]; more: StatKey[] } {
   }
 }
 
-export default async function OverviewPage() {
+/** The most appointments the board reads at once (a month of a busy clinic fits). */
+const BOARD_LIMIT = 1000;
+
+/**
+ * `/dashboard?range=today|tomorrow|yesterday|week|month|custom&from=YYYY-MM-DD&to=YYYY-MM-DD&doctorId=`
+ *
+ * The figures above are always today's; the appointments board follows the days and the doctor
+ * in the address (today and everyone when nothing is asked).
+ */
+export default async function OverviewPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await searchParams;
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const ctx = await getActingContext();
   const m = ctx ? await getOverview(ctx.tenantId) : null;
   const trend = m?.appointmentTrend ?? [];
@@ -141,13 +153,19 @@ export default async function OverviewPage() {
   // Today's book, and what is waiting to be paid (for the roles that take money).
   const now = new Date();
   const timezone = ctx ? await getTenantTimezone(ctx.tenantId) : "UTC";
-  const takesMoney = Boolean(ctx && can(ctx.role, "payments:write"));
-  const [todays, unpaid] = ctx
+  // The invoices card follows the Invoices module: switched off, it is not shown.
+  const takesMoney = Boolean(ctx && can(ctx.role, "payments:write") && !(await readHiddenModules(ctx.tenantId)).includes("invoices"));
+  const range = resolveRange({ range: one(sp.range), from: one(sp.from), to: one(sp.to) }, now, timezone);
+  const doctorId = one(sp.doctorId)?.trim().slice(0, 64) || "";
+  const readsBook = Boolean(ctx && can(ctx.role, "appointments:read"));
+  const [listed, unpaid, doctors] = ctx
     ? await Promise.all([
-        can(ctx.role, "appointments:read") ? listAppointments(ctx.tenantId, { from: startOfDayInTz(now, timezone), to: endOfDayInTz(now, timezone) }) : Promise.resolve([]),
+        readsBook ? listAppointments(ctx.tenantId, { from: range.from, to: range.to, ...(doctorId ? { doctorId } : {}), limit: BOARD_LIMIT }) : Promise.resolve([]),
         takesMoney ? listInvoices(ctx.tenantId, { status: "OPEN", pageSize: 6 }) : Promise.resolve(null),
+        // Clinicians, plus the nurses who hold nurse-led procedure sessions (the calendar's list).
+        readsBook ? listStaff(ctx.tenantId, { kind: "PROCEDURE" }) : Promise.resolve([]),
       ])
-    : [[], null];
+    : [[], null, []];
 
   return (
     <div className="space-y-6">
@@ -172,7 +190,15 @@ export default async function OverviewPage() {
             {/* A clinician's own next patient leads: the visit to start is one press away. */}
             {clinician ? <NextAppointmentHero tenantId={ctx.tenantId} userId={ctx.userId} role={ctx.role} /> : null}
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
-              <TodayBoard appointments={await withDepositsDue(ctx.tenantId, ctx.role, todays.map(toAppointmentDTO), now)} timezone={timezone} now={now.toISOString()} canWrite={can(ctx.role, "appointments:write")} />
+              <TodayBoard
+                appointments={await withDepositsDue(ctx.tenantId, ctx.role, listed.map(toAppointmentDTO), now)}
+                timezone={timezone}
+                now={now.toISOString()}
+                canWrite={can(ctx.role, "appointments:write")}
+                range={{ preset: range.preset, fromKey: range.fromKey, toKey: range.toKey, label: range.label, singleDay: range.singleDay, capped: listed.length >= BOARD_LIMIT }}
+                doctors={doctors}
+                doctorId={doctorId}
+              />
               <div className="space-y-4">
                 {unpaid ? (
                   <section aria-label="Invoices to collect" className="overflow-hidden rounded-lg border border-border bg-card" data-testid="unpaid-invoices">
@@ -194,7 +220,7 @@ export default async function OverviewPage() {
                                 {share}%
                               </span>
                               <div className="min-w-0 flex-1">
-                                <Link href={`/dashboard/patients/${inv.patientId}?tab=procedures`} className="block truncate text-sm font-medium text-accent hover:underline">
+                                <Link href={`/dashboard/patients/${inv.patientId}?tab=payments`} className="block truncate text-sm font-medium text-accent hover:underline">
                                   {inv.patientName}
                                 </Link>
                                 <p className="text-xs tabular-nums text-muted-foreground">
