@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { ANONYMOUS, DEMO_PASSWORD, openMenuGroups } from "./helpers";
+import { ANONYMOUS, DEMO_PASSWORD, firstMarkupDifference, openMenuGroups, resourceDifferences, watchResources } from "./helpers";
 
 /**
  * Every other demo account, and every page its menu offers: each opens with its heading, without
@@ -24,6 +24,7 @@ function watch(page: Page): string[] {
  * and the browser changed it, or another build answered) or is the same (the page's own scripts).
  */
 let cleanSignIn: string | null = null;
+let cleanFiles: Map<string, string> | null = null;
 const TELLING_HEADERS = ["server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform"];
 
 function describeSignIn(html: string, headers: Record<string, string>): string {
@@ -42,15 +43,29 @@ test.use({ storageState: ANONYMOUS });
 for (const email of ACCOUNTS) {
   test(`${email}: every page in the menu opens`, async ({ page }) => {
     const errors = watch(page);
+    const resources = watchResources(page);
     const signIn = await page.goto("/login");
     const signInHtml = (await signIn?.text().catch(() => null)) ?? "";
     const signInHeaders = signIn?.headers() ?? {};
     await page.getByLabel(/e-?mail/i).fill(email);
     await page.getByLabel(/password/i).fill(DEMO_PASSWORD);
+    // The sign-in page as the browser has it once its scripts took over, and the files it loaded.
+    await expect(page.getByRole("button", { name: /sign in/i })).toBeEnabled();
+    const shown = await page.evaluate(() => document.documentElement.outerHTML);
+    const files = await resources.read();
+    const trouble = [...resources.trouble];
     await page.getByRole("button", { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/(dashboard|platform)/);
-    if (errors.some((e) => e.includes("on /login"))) errors.push(describeSignIn(signInHtml, signInHeaders));
-    else if (signInHtml) cleanSignIn ??= signInHtml;
+    if (errors.some((e) => e.includes("on /login"))) {
+      errors.push(describeSignIn(signInHtml, signInHeaders));
+      const difference = firstMarkupDifference(signInHtml, shown);
+      errors.push(difference ? `the server sent: ${difference.server.join(" ")} | the browser has: ${difference.client.join(" ")}` : "no difference between the markup sent and the page shown");
+      if (trouble.length) errors.push(`trouble while loading: ${trouble.join(" | ")}`);
+      errors.push(cleanFiles ? `files against a clean load: ${resourceDifferences(cleanFiles, files).join(" | ") || "the same"}` : `files: ${[...files].map(([p, v]) => `${p} ${v}`).join(" | ")}`);
+    } else if (signInHtml) {
+      cleanSignIn ??= signInHtml;
+      cleanFiles ??= files;
+    }
     const menu = page.getByRole("navigation", { name: "Main" });
     if (await menu.count()) await openMenuGroups(page);
     const pages = (await menu.count())

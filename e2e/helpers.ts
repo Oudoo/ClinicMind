@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 
 export const DEMO_EMAIL = process.env.E2E_EMAIL ?? "owner@demo.clinic";
@@ -63,4 +64,46 @@ export function firstMarkupDifference(sent: string, shown: string): { server: st
     return { server: around(server), client: around(client) };
   }
   return null;
+}
+
+/**
+ * What a page loaded besides its own markup: every script and stylesheet with its status, size,
+ * a fingerprint of its content and how the cache in front answered, plus requests that failed and
+ * errors the browser's console printed. Two loads compared by this say whether the same address
+ * brought different content, or a file was missing.
+ */
+export function watchResources(page: Page): { read: () => Promise<Map<string, string>>; trouble: string[] } {
+  const pending: Promise<[string, string]>[] = [];
+  const trouble: string[] = [];
+  page.on("response", (r) => {
+    const type = r.request().resourceType();
+    if (type !== "script" && type !== "stylesheet") return;
+    const path = new URL(r.url()).pathname;
+    const cache = r.headers()["x-hcdn-cache-status"] ?? r.headers()["x-litespeed-cache"] ?? r.headers()["cf-cache-status"] ?? "-";
+    if (r.status() >= 400) trouble.push(`${r.status()} ${path}`);
+    pending.push(
+      r.body().then(
+        (b) => [path, `${r.status()} ${b.length}b ${createHash("sha1").update(b).digest("hex").slice(0, 10)} cache:${cache}`],
+        () => [path, `${r.status()} (no body) cache:${cache}`],
+      ),
+    );
+  });
+  page.on("requestfailed", (r) => trouble.push(`failed ${new URL(r.url()).pathname}: ${r.failure()?.errorText ?? "?"}`));
+  page.on("console", (m) => {
+    if (m.type() === "error") trouble.push(`console: ${m.text().split("\n")[0]!.slice(0, 200)}`);
+  });
+  return { read: async () => new Map(await Promise.all(pending)), trouble };
+}
+
+/** How one load's files differ from another's: missing, extra, or the same address with other content. */
+export function resourceDifferences(clean: Map<string, string>, other: Map<string, string>): string[] {
+  const lines: string[] = [];
+  const content = (v: string) => v.replace(/ cache:.*$/, "");
+  for (const [path, v] of other) {
+    const c = clean.get(path);
+    if (c === undefined) lines.push(`only on this load: ${path} ${v}`);
+    else if (content(c) !== content(v)) lines.push(`same address, other content: ${path} ${v} (clean: ${c})`);
+  }
+  for (const [path, v] of clean) if (!other.has(path)) lines.push(`only on the clean load: ${path} ${v}`);
+  return lines;
 }

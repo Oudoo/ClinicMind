@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { ANONYMOUS, OWN_SERVER, firstMarkupDifference } from "./helpers";
+import { ANONYMOUS, OWN_SERVER, firstMarkupDifference, resourceDifferences, watchResources } from "./helpers";
 
 /**
  * The sign-in page, load after load, each in a browser that has never seen the site: its scripts
@@ -19,6 +19,7 @@ test("the sign-in page takes over without a script error, load after load", asyn
   test.setTimeout(LOADS * (GAP_MS + 8_000) + 30_000);
   const began = Date.now();
   let clean: string | null = null;
+  let cleanFiles: Map<string, string> | null = null;
   const processes: number[] = [];
   const timeline: string[] = [];
   const failures: string[] = [];
@@ -34,6 +35,7 @@ test("the sign-in page takes over without a script error, load after load", asyn
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message.split("\n")[0]!.slice(0, 140)));
+    const resources = watchResources(page);
     const response = await page.goto("/login");
     const sent = (await response?.text().catch(() => "")) ?? "";
     // As a person or the other tests do: start typing as soon as the form is there.
@@ -43,8 +45,10 @@ test("the sign-in page takes over without a script error, load after load", asyn
 
     const at = `+${Math.round((Date.now() - began) / 1000)}s`.padStart(6);
     const who = process < 0 ? "process ?" : `process ${String.fromCharCode(65 + process)} (up ${health.uptimeSeconds}s)`;
+    const files = await resources.read();
     if (!errors.length) {
       clean ??= sent;
+      cleanFiles ??= files;
       timeline.push(`${at}  ok     ${who}  ${sent.length} characters`);
     } else {
       timeline.push(`${at}  ERROR  ${who}  ${sent.length} characters`);
@@ -62,6 +66,9 @@ test("the sign-in page takes over without a script error, load after load", asyn
       const difference = firstMarkupDifference(sent, shown);
       if (difference) lines.push("  the server sent:", ...difference.server.map((l) => `    ${l}`), "  the browser has:", ...difference.client.map((l) => `    ${l}`));
       else lines.push("  no difference between the markup sent and the page shown (scripts, styles and comments aside)");
+      if (resources.trouble.length) lines.push("  trouble while loading:", ...resources.trouble.map((l) => `    ${l}`));
+      const changed = cleanFiles ? resourceDifferences(cleanFiles, files) : [...files].map(([path, v]) => `${path} ${v}`);
+      lines.push(cleanFiles ? `  scripts and styles against a clean load: ${changed.length ? "" : "the same files with the same content"}` : "  scripts and styles (no clean load to compare with):", ...changed.map((l) => `    ${l}`));
       failures.push(lines.join("\n"));
     }
     await context.close();
