@@ -22,8 +22,12 @@ describe("readCookie", () => {
 });
 
 describe("clientIp", () => {
-  it("prefers the first X-Forwarded-For hop, then X-Real-IP", () => {
-    expect(clientIp(req({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" }))).toBe("203.0.113.9");
+  it("takes the address the proxy in front added, not one the visitor sent; then X-Real-IP", () => {
+    expect(clientIp(req({ "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
+    // The proxy appends what it saw: the entries to its left are the visitor's own claim.
+    expect(clientIp(req({ "x-forwarded-for": "10.0.0.1, 203.0.113.9" }))).toBe("203.0.113.9");
+    expect(clientIp(req({ "x-forwarded-for": "1.1.1.1, 2.2.2.2 , 203.0.113.9 " }))).toBe("203.0.113.9");
+    expect(clientIp(req({ "x-forwarded-for": " , ", "x-real-ip": "198.51.100.4" }))).toBe("198.51.100.4");
     expect(clientIp(req({ "x-real-ip": "198.51.100.4" }))).toBe("198.51.100.4");
     expect(clientIp(req({}))).toBeNull();
   });

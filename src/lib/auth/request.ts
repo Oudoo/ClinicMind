@@ -27,16 +27,25 @@ export function readCookie(req: Request, name: string): string | undefined {
 type HasHeaders = { headers: Pick<Headers, "get"> };
 
 /**
- * Best-effort client address. Trusts the first `X-Forwarded-For` hop, which is
- * correct behind the reverse proxy / TLS terminator the app is deployed behind
- * and merely imprecise without one.
+ * How many proxies stand in front of the app and add the address they saw to
+ * `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`; one, the host's own, by default).
+ */
+const TRUSTED_PROXY_HOPS = Math.max(1, Number.parseInt(process.env.TRUSTED_PROXY_HOPS ?? "", 10) || 1);
+
+/**
+ * The visitor's network address, as the proxy in front of the app saw it.
+ *
+ * A proxy appends the address it saw to whatever `X-Forwarded-For` the request
+ * already carried, so the entries are read from the right: the last one is the
+ * host's proxy's word, and anything to its left is whatever the visitor chose
+ * to send. Reading the first entry would let anyone pick a new address per
+ * request and walk past every budget kept per address. The live check confirms
+ * after each deploy that this is the visitor's own address (e2e/smoke.spec.ts).
  */
 export function clientIp(req: HasHeaders): string | null {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
-  }
+  const chain = (req.headers.get("x-forwarded-for") ?? "").split(",").map((hop) => hop.trim()).filter(Boolean);
+  const hop = chain[chain.length - TRUSTED_PROXY_HOPS] ?? chain[0];
+  if (hop) return hop.slice(0, 64);
   const real = req.headers.get("x-real-ip");
   return real ? real.slice(0, 64) : null;
 }
