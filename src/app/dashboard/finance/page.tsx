@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { getActingContext } from "@/lib/auth/session";
+import { ModuleLink } from "@/components/dashboard/module-link";
 import { can } from "@/lib/auth/rbac";
 import { db, notDeleted } from "@/lib/db";
 import { dateKeyInTz, formatDateInTz, formatTimeInTz } from "@/lib/time";
@@ -316,11 +317,9 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
         )}
         <p className="px-4 pb-4 text-xs text-muted-foreground sm:px-6">
           {s.outstanding.patients > s.outstandingPatients.length ? `The ${s.outstandingPatients.length} largest balances of ${s.outstanding.patients}. ` : ""}
-          Every balance, by age, in{" "}
-          <Link href={`/dashboard/finance/reports?${new URLSearchParams({ report: "balances", ...pq }).toString()}`} className="underline underline-offset-2">
-            Finance reports
-          </Link>
-          .
+          <ModuleLink href={`/dashboard/finance/reports?${new URLSearchParams({ report: "balances", ...pq }).toString()}`} whenOff="nothing">
+            Every balance, by age, in <span className="underline underline-offset-2">Finance reports</span>.
+          </ModuleLink>
         </p>
       </Card>
 

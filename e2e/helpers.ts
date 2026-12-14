@@ -24,3 +24,17 @@ export async function openMenuGroups(page: Page): Promise<void> {
   const closed = page.getByRole("navigation", { name: "Main" }).locator('button[aria-expanded="false"]');
   while (await closed.count()) await closed.first().click();
 }
+
+/**
+ * The modules the clinic under test switched off (Settings, Modules). On a live demo its owner may
+ * hide some: the suite then checks the pages that are left instead of failing on the hidden ones.
+ */
+export async function hiddenModules(page: Page): Promise<string[]> {
+  const res = await page.request.get("/api/tenant/modules");
+  if (!res.ok()) return [];
+  const body = (await res.json()) as { hidden?: unknown };
+  return Array.isArray(body.hidden) ? body.hidden.filter((k): k is string => typeof k === "string") : [];
+}
+
+/** Tests that change the clinic's settings run only against a server of our own, never a live demo. */
+export const OWN_SERVER = /\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(process.env.E2E_BASE_URL ?? "http://localhost:3000");

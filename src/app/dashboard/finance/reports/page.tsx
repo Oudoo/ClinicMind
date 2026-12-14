@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getActingContext } from "@/lib/auth/session";
+import { ModuleLink } from "@/components/dashboard/module-link";
 import { can } from "@/lib/auth/rbac";
 import { TenantScopeError } from "@/lib/tenant-scope";
 import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/time";
@@ -400,9 +401,9 @@ async function DayClose({ scope }: { scope: ReportScope }) {
                           {leg.kind === "invoice" ? (
                             <>
                               on{" "}
-                              <Link href={`/dashboard/finance/invoices/${leg.invoiceId}`} className="font-mono text-xs underline underline-offset-2">
+                              <ModuleLink href={`/dashboard/finance/invoices/${leg.invoiceId}`} className="font-mono text-xs underline underline-offset-2" offClassName="font-mono text-xs">
                                 {leg.invoiceNumber}
-                              </Link>
+                              </ModuleLink>
                               {leg.work.length ? <span className="text-muted-foreground">: {leg.work.join(", ")}</span> : null}
                             </>
                           ) : leg.kind === "credit" ? (
@@ -841,9 +842,9 @@ async function Balances({ scope }: { scope: ReportScope }) {
               {[...r.invoices.rows].reverse().map((i) => (
                 <TR key={i.id}>
                   <TD>
-                    <Link href={`/dashboard/finance/invoices/${i.id}`} className="font-mono text-xs font-medium underline-offset-2 hover:underline">
+                    <ModuleLink href={`/dashboard/finance/invoices/${i.id}`} className="font-mono text-xs font-medium underline-offset-2 hover:underline" offClassName="font-mono text-xs font-medium">
                       {i.number}
-                    </Link>
+                    </ModuleLink>
                     <span className="block text-sm">{i.patientName}</span>
                   </TD>
                   <TD className="hidden whitespace-nowrap sm:table-cell">{formatDateInTz(new Date(i.issuedAt), tz)}</TD>

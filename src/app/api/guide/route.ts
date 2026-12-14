@@ -5,6 +5,8 @@ import { rateLimit } from "@/lib/auth/rate-limit";
 import { resolveTenantAi } from "@/lib/ai/tenant-config";
 import { handleApiError, ok, tooManyRequests, unauthorized } from "@/lib/api";
 import { answerGuideQuestion } from "@/modules/guide/service";
+import { guidesFor } from "@/modules/guide/library";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -19,7 +21,8 @@ const LIMIT = 20;
 /**
  * "How do I…" — answers a question about using ClinicMind with steps from the
  * guide library (src/modules/guide). Open to everyone signed in to the clinic;
- * a task their role cannot do is answered with who can.
+ * a task their role cannot do is answered with who can. Guides of a module
+ * the clinic switched off are not used.
  *
  * Body: `{ question }`. Response: `GuideAnswer` (mode "ai" | "guide" | "none").
  */
@@ -36,7 +39,8 @@ export async function POST(req: Request) {
     const answer = await answerGuideQuestion(
       { tenantId: ctx.tenantId, userId: ctx.userId, role: ctx.role, isClinician: ctx.isClinician },
       question,
-      { tenantAi: await resolveTenantAi(ctx.tenantId) },
+      // A clinic is answered only from the guides of the modules it uses.
+      { tenantAi: await resolveTenantAi(ctx.tenantId), library: guidesFor(await readHiddenModules(ctx.tenantId)) },
     );
     return ok(answer);
   } catch (err) {

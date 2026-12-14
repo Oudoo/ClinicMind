@@ -41,8 +41,9 @@ import {
 import { BRAND } from "@/lib/brand";
 import { onAuthChange } from "@/lib/auth/browser-session";
 import { can, type Permission } from "@/lib/auth/rbac";
+import { ModuleOffNotice } from "@/components/dashboard/module-off-notice";
 import { HiddenModulesProvider } from "./hidden-modules";
-import { isHiddenPath, moduleOfPath } from "@/modules/clinic-modules/registry";
+import { hiddenLinkCss, isHiddenPath, moduleOfPath } from "@/modules/clinic-modules/registry";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -389,6 +390,8 @@ export function DashboardShell({
 
   return (
     <HiddenModulesProvider value={hiddenModules}>
+    {/* No link anywhere leads into a module the clinic switched off (see hiddenLinkCss). */}
+    {hiddenModules.length ? <style data-testid="hidden-module-links">{hiddenLinkCss(hiddenModules)}</style> : null}
     <div className="flex min-h-screen bg-background">
       <aside className="cm-navy sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-sidebar lg:flex">
         {brand}
@@ -476,22 +479,7 @@ export function DashboardShell({
           </header>
           <main className="flex-1 p-4 sm:p-6">
             {closed ? (
-              <div className="mx-auto mt-10 max-w-md rounded-lg border border-border bg-card p-6 text-center" data-testid="module-off">
-                <h2 className="font-display text-lg font-medium">{closed.label} is switched off</h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  This clinic does not use this module. {canManageModules ? "Switch it back on in Settings, Modules." : "The clinic owner can switch it back on in Settings."}
-                </p>
-                <div className="mt-4 flex justify-center gap-2">
-                  <Link href="/dashboard" className={buttonVariants({ variant: "outline" })}>
-                    Back to the dashboard
-                  </Link>
-                  {canManageModules ? (
-                    <Link href="/dashboard/settings?tab=modules" className={buttonVariants({ variant: "primary" })}>
-                      Open Modules
-                    </Link>
-                  ) : null}
-                </div>
-              </div>
+              <ModuleOffNotice label={closed.label} canManage={canManageModules} />
             ) : (
               children
             )}

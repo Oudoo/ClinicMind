@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 import { useRouter } from "next/navigation";
 import { Ban, Banknote, FileText, ImagePlus, Paperclip, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -171,7 +172,9 @@ function ExpenseDialog({ context, expense, supplier, onClose }: { context: Expen
   const [busy, setBusy] = useState(false);
 
   const choice = supplierChoice(supplierText, context.suppliers);
-  const drawerPossible = context.drawerOpen && method === "CASH" && billedOn === today;
+  // A clinic that switched the cash drawer off (Settings, Modules) pays no cash out of one.
+  const drawerOff = useHiddenModules().isOff("/dashboard/finance/cash");
+  const drawerPossible = !drawerOff && context.drawerOpen && method === "CASH" && billedOn === today;
   const categories = EXPENSE_CATEGORIES.filter((c) => context.canSalaries || !isOwnerOnlyCategory(c) || c === expense?.category);
 
   function onSupplier(text: string) {
@@ -297,7 +300,7 @@ function ExpenseDialog({ context, expense, supplier, onClose }: { context: Expen
               </Field>
             ) : null}
           </div>
-          {mode === "paid" && !editing && method === "CASH" ? (
+          {mode === "paid" && !editing && method === "CASH" && !drawerOff ? (
             <label className={cn("flex items-start gap-2 text-sm", drawerPossible ? "" : "text-muted-foreground")}>
               <Checkbox checked={drawerPossible && fromDrawer} disabled={!drawerPossible} onChange={(e) => setFromDrawer(e.target.checked)} className="mt-0.5" />
               <span>
@@ -399,7 +402,8 @@ export function PayExpenseButton({
   const [issues, setIssues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const drawerPossible = drawerOpen && method === "CASH" && day === today;
+  const drawerOff = useHiddenModules().isOff("/dashboard/finance/cash");
+  const drawerPossible = !drawerOff && drawerOpen && method === "CASH" && day === today;
 
   function show() {
     setAmount(String(owed));
@@ -467,7 +471,7 @@ export function PayExpenseButton({
                 <Input id={`${id}-reference`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} />
               </Field>
             </div>
-            {method === "CASH" ? (
+            {method === "CASH" && !drawerOff ? (
               <label className={cn("flex items-start gap-2 text-sm", drawerPossible ? "" : "text-muted-foreground")}>
                 <Checkbox checked={drawerPossible && fromDrawer} disabled={!drawerPossible} onChange={(e) => setFromDrawer(e.target.checked)} className="mt-0.5" />
                 <span>

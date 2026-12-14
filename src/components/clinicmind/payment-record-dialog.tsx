@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Alert, Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -181,7 +182,9 @@ export function RecordPaymentDialog({
   }
 
   const takenToday = date === today;
-  const needsShift = method === "CASH" && takenToday && (shift.state === "none" || shift.state === "stale");
+  // A clinic that switched the cash drawer off (Settings, Modules) takes cash without a shift.
+  const drawerOff = useHiddenModules().isOff("/dashboard/finance/cash");
+  const needsShift = !drawerOff && method === "CASH" && takenToday && (shift.state === "none" || shift.state === "stale");
 
   async function openShiftHere() {
     const value = Number(float.replace(/[,\s]/g, "") || "0");

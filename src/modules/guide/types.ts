@@ -41,6 +41,11 @@ export interface GuideArticle {
   steps: GuideStep[];
   /** What to know: required fields, what happens next, where the result shows. */
   notes?: string[];
+  /**
+   * Modules (keys of modules/clinic-modules/registry.ts) the task needs beyond its start screen.
+   * A clinic that switched one of them off does not get this guide (see `guidesFor`).
+   */
+  modules?: string[];
   /** Absent: everyone signed in to the clinic can do it. */
   access?: GuideAccess;
   related?: string[];

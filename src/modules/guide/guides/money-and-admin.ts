@@ -34,6 +34,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     area: "Money",
     asks: ["How do I make an invoice?", "bill the patient", "issue an invoice", "send the invoice on WhatsApp", "إزاي أعمل فاتورة؟"],
     keywords: ["invoice", "bill", "unbilled", "print invoice", "credit note"],
+    modules: ["invoices"],
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
       { text: "Open the patient's record and, on the Payments tab, click Invoice … unbilled.", href: "/dashboard/patients" },
@@ -89,6 +90,7 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     area: "Money",
     asks: ["How do I set up an instalment plan?", "let the patient pay in instalments", "payment plan", "who is overdue on instalments", "تقسيط"],
     keywords: ["instalments", "installments", "plan", "overdue", "remind"],
+    modules: ["instalments"],
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
       { text: "Open the patient's record and, in Instalment plans, click New.", href: "/dashboard/patients" },

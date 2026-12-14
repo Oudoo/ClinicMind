@@ -9,6 +9,7 @@ import { addDays, dateKeyInTz, fromDateKey, isValidTimeZone } from "@/lib/time";
 import { zDateTime, zOptionalText } from "@/lib/validation";
 import { DEFAULT_TIMEZONE } from "@/modules/appointments/service";
 import { KIND_LABELS, LATE_ENTRY_DAYS, MAX_AMOUNT, METHOD_LABELS, PAYMENT_METHODS, type PaymentMethodValue } from "./constants";
+import { isModuleOff } from "@/modules/clinic-modules/service";
 import { defaultClinicId } from "./documents";
 import { FinanceError } from "./errors";
 
@@ -125,7 +126,9 @@ export function openShiftOf(client: Tx | typeof db, tenantId: string, userId: st
 
 /**
  * Where money recorded now goes. Cash dated today: into the actor's open shift
- * (required, and opened today), at the shift's branch, where the drawer is.
+ * (required, and opened today), at the shift's branch, where the drawer is;
+ * in a clinic that switched the cash drawer module off, no money goes into
+ * a shift at all (an open one included).
  * Any other method dated today (card, InstaPay, transfer…): into the actor's
  * shift when one of today's is open, so the close still counts the card
  * machine; without one it is taken anyway, into no shift, like money entered
@@ -163,8 +166,12 @@ export async function cashFor(
     if (actorId) assertLateEntry(day, today, late);
     return { shiftId: null, clinicId: booked, lateDay: actorId ? day : null };
   }
-  // Not cash: no drawer is needed, so no shift of today's means no shift at all.
-  if (method !== "CASH" && (!shift || dateKeyInTz(shift.openedAt, tz) < today)) {
+  // A clinic that switched the cash drawer off (Settings, Modules) has no screen to open, count or
+  // close a shift on: all money is then taken outside any shift, cash like the rest. A shift left
+  // open when it was switched off takes nothing more, and is closed when the drawer is back.
+  // Otherwise, not cash: no drawer is needed, so no shift of today's means no shift at all.
+  const noShiftToday = !shift || dateKeyInTz(shift.openedAt, tz) < today;
+  if ((noShiftToday && method !== "CASH") || (await isModuleOff(tx, tenantId, "cash"))) {
     const booked = visit ?? clinicId;
     await assertOpen(booked);
     return { shiftId: null, clinicId: booked, lateDay: null };

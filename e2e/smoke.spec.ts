@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { signIn, ANONYMOUS, openMenuGroups } from "./helpers";
+import { signIn, ANONYMOUS, OWN_SERVER, hiddenModules, openMenuGroups } from "./helpers";
 
 test.describe("security surface", () => {
   test.use({ storageState: ANONYMOUS });
@@ -11,6 +11,23 @@ test.describe("security surface", () => {
     expect(body.status).toBe("ok");
     expect(body.database).toBe("up");
     expect(JSON.stringify(body)).not.toMatch(/postgres|DATABASE_URL|AUTH_SECRET|api[_-]?key|sk-/i);
+  });
+
+  test("the server sees each visitor's own network address", async ({ request }) => {
+    // The budgets for failed sign-ins and wrong links are kept per address, so the proxy in front of a
+    // deployed app has to pass each visitor's address on. A server of our own has no proxy in front.
+    test.skip(OWN_SERVER, "no proxy in front of a local server");
+    const mine = await fetch("https://api.ipify.org", { signal: AbortSignal.timeout(8_000) })
+      .then((r) => (r.ok ? r.text() : ""))
+      .catch(() => "");
+    test.skip(!/^[0-9a-f.:]{7,45}$/i.test(mine.trim()), "could not learn this machine's public address");
+    const url = `/api/health?seenFrom=${encodeURIComponent(mine.trim())}`;
+    const plain = await (await request.get(url)).json();
+    expect(plain.seenFrom, `the server does not see the visitor's own address (it stands ${plain.forwardedAt} in the forwarded chain): check the forwarded-for header of the proxy in front of it`).toBe("match");
+    // A visitor who sends a forwarded-for header of their own must still be seen at their real address,
+    // or each budget kept per address could be walked past by inventing a new one per request.
+    const forged = await (await request.get(url, { headers: { "x-forwarded-for": "203.0.113.250" } })).json();
+    expect(forged.seenFrom, `a visitor can put another address in place of their own (the real one stands ${forged.forwardedAt} in the forwarded chain)`).toBe("match");
   });
 
   test("API refuses anonymous callers and dashboard redirects to sign-in", async ({ request, page }) => {
@@ -79,27 +96,30 @@ test.describe("signed-in clinic owner", () => {
     page.on("response", (r) => {
       if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`);
     });
-    for (const [label, pattern] of [
-      ["Patients", /patient/i],
+    // A clinic may have switched modules off (Settings, Modules): those are not in the menu, and not checked.
+    const hidden = await hiddenModules(page);
+    for (const [label, pattern, module] of [
+      ["Patients", /patient/i, null],
       // The calendar is headed by the day it shows.
-      ["Calendar", /\d{4}/],
-      ["Consultations", /consultation/i],
-      ["Lab work", /lab work/i],
-      ["Conversations", /conversation/i],
-      ["Follow-ups", /follow-up/i],
-      ["Reports", /report/i],
-      ["Invoices", /invoices/i],
-      ["Instalments", /instalments/i],
-      ["Insurance", /insurance/i],
-      ["Not billed", /not billed/i],
-      ["Cash drawer", /cash drawer/i],
-      ["Expenses", /expenses/i],
-      ["Inventory", /inventory/i],
-      ["Doctor pay", /doctor pay/i],
-      ["Finance reports", /finance reports/i],
-      ["Recalls", /recalls/i],
-      ["Treatment plans", /treatment plans/i],
+      ["Calendar", /\d{4}/, null],
+      ["Consultations", /consultation/i, "consultations"],
+      ["Lab work", /lab work/i, "lab"],
+      ["Conversations", /conversation/i, "conversations"],
+      ["Follow-ups", /follow-up/i, "leads"],
+      ["Reports", /report/i, "reports"],
+      ["Invoices", /invoices/i, "invoices"],
+      ["Instalments", /instalments/i, "instalments"],
+      ["Insurance", /insurance/i, "insurance"],
+      ["Not billed", /not billed/i, "unbilled"],
+      ["Cash drawer", /cash drawer/i, "cash"],
+      ["Expenses", /expenses/i, "expenses"],
+      ["Inventory", /inventory/i, "inventory"],
+      ["Doctor pay", /doctor pay/i, "doctor-pay"],
+      ["Finance reports", /finance reports/i, "finance-reports"],
+      ["Recalls", /recalls/i, "recalls"],
+      ["Treatment plans", /treatment plans/i, "quotes"],
     ] as const) {
+      if (module && hidden.includes(module)) continue;
       await openMenuGroups(page);
       await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label }).first().click();
       await expect(page.getByRole("heading", { level: 2 }).first()).toContainText(pattern);
@@ -154,7 +174,63 @@ test.describe("signed-in clinic owner", () => {
     await expect(page.getByTestId("modules-group-clinical")).toContainText("Evidence library");
   });
 
+  test("a module switched off is gone: from the menu, by its address, from the guides and from the links to it", async ({ page }) => {
+    test.skip(!OWN_SERVER, "changes the clinic's settings: not on a live demo");
+    const before = await hiddenModules(page);
+    const set = async (hidden: string[]) => expect((await page.request.put("/api/tenant/modules", { data: { hidden } })).ok()).toBe(true);
+    // What the server sends for the address itself, whatever the browser already holds.
+    const served = async (path: string) => (await page.request.get(path)).text();
+    try {
+      await set([...new Set([...before, "evidence", "invoices"])]);
+      // The menu and the notice follow at once. The server remembers a clinic's list for a few seconds; then the
+      // address is answered with the notice and nothing of the page itself, not even in the data sent beside it.
+      const NOTICE = 'data-testid="module-off"';
+      const PAGE = "section-title-heading";
+      await expect.poll(async () => served("/dashboard/evidence"), { timeout: 15_000 }).not.toContain(PAGE);
+      const evidence = await served("/dashboard/evidence/review");
+      expect(evidence).toContain(NOTICE);
+      expect(evidence).not.toContain(PAGE);
+      expect(evidence).not.toContain("evidence-sources");
+      const invoices = await served("/dashboard/finance/invoices");
+      expect(invoices).toContain(NOTICE);
+      expect(invoices).not.toContain(PAGE);
+      // A module that is on is served as before.
+      const lab = await served("/dashboard/lab");
+      expect(lab).not.toContain(NOTICE);
+      expect(lab).toContain(PAGE);
+
+      await page.goto("/dashboard/evidence");
+      await expect(page.getByTestId("module-off")).toContainText("Evidence library is switched off");
+      await openMenuGroups(page);
+      const menu = page.getByRole("navigation", { name: "Main" });
+      await expect(menu.getByRole("link", { name: "Evidence library" })).toHaveCount(0);
+      await expect(menu.getByRole("link", { name: "Invoices" })).toHaveCount(0);
+      await expect(menu.getByRole("link", { name: "Lab work" })).toHaveCount(1);
+
+      // The guides of the hidden modules are gone; the others are still there.
+      await page.goto("/dashboard/guide");
+      await expect(page.getByText("Add or approve an evidence source")).toHaveCount(0);
+      await expect(page.getByText("Make and send an invoice")).toHaveCount(0);
+      await expect(page.getByText("Book an appointment").first()).toBeVisible();
+
+      // No link that is on screen leads into a hidden module, on the pages that carry the most of them.
+      for (const path of ["/dashboard", "/dashboard/finance", "/dashboard/reports"]) {
+        await page.goto(path);
+        await page.waitForLoadState("networkidle");
+        const visible = await page.locator('a[href^="/dashboard/evidence"], a[href^="/dashboard/finance/invoices"]').evaluateAll((links) =>
+          links.filter((a) => (a as HTMLElement).offsetParent !== null).map((a) => a.getAttribute("href")),
+        );
+        expect(visible, path).toEqual([]);
+      }
+    } finally {
+      await set(before);
+      // Back as it was before the next test: the page itself again, unless the clinic had it off already.
+      if (!before.includes("evidence")) await expect.poll(async () => served("/dashboard/evidence"), { timeout: 15_000 }).toContain("evidence-sources");
+    }
+  });
+
   test("the assistant answers from the clinic's records", async ({ page }) => {
+    test.skip((await hiddenModules(page)).includes("assistant"), "the clinic switched the AI assistant off");
     await page.goto("/dashboard/assistant");
     const input = page.getByPlaceholder(/ask/i);
     await input.fill("Which patients are being treated for melasma?");

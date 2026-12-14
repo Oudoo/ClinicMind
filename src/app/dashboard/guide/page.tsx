@@ -3,7 +3,8 @@ import { getActingContext } from "@/lib/auth/session";
 import { Card, SectionTitle } from "@/components/ui/primitives";
 import { GuideAsk } from "@/components/clinicmind/guide-ask";
 import { GuideFooter, GuideSteps } from "@/components/clinicmind/guide-steps";
-import { GUIDES } from "@/modules/guide/library";
+import { guidesFor } from "@/modules/guide/library";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 import { canDo, suggestedQuestions, toCard } from "@/modules/guide/service";
 import { GUIDE_AREAS } from "@/modules/guide/types";
 
@@ -19,13 +20,15 @@ export default async function GuidePage() {
   const ctx = await getActingContext();
   if (!ctx) return null;
   const actor = { role: ctx.role, isClinician: ctx.isClinician };
-  const mine = GUIDES.filter((g) => canDo(g, actor));
+  // Only the guides of the modules this clinic uses (Settings, Modules).
+  const library = guidesFor(await readHiddenModules(ctx.tenantId));
+  const mine = library.filter((g) => canDo(g, actor));
 
   return (
     <div className="space-y-8">
       <div className="max-w-3xl space-y-4">
         <SectionTitle title="How do I…" description="Ask how to do something in ClinicMind and get the steps, screen by screen." />
-        <GuideAsk suggestions={suggestedQuestions(actor)} />
+        <GuideAsk suggestions={suggestedQuestions(actor, library)} />
       </div>
 
       <section className="space-y-4">

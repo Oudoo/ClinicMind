@@ -47,7 +47,7 @@ export const CLINIC_MODULES: ClinicModule[] = [
   { key: "evidence", label: "Evidence library", group: "clinical", href: "/dashboard/evidence", hint: "Clinical references and research." },
 
   { key: "invoices", label: "Invoices", group: "money", href: "/dashboard/finance/invoices", hint: "Invoices issued to patients." },
-  { key: "cash", label: "Cash drawer", group: "money", href: "/dashboard/finance/cash", hint: "The cashier's shift and its count." },
+  { key: "cash", label: "Cash drawer", group: "money", href: "/dashboard/finance/cash", hint: "The cashier's shift and its count. While it is off, money is taken without a shift; a shift left open is closed when it is back on." },
   { key: "unbilled", label: "Not billed", group: "money", href: "/dashboard/finance/unbilled", hint: "Work done that is on no invoice yet." },
   { key: "instalments", label: "Instalments", group: "money", href: "/dashboard/finance/instalments", hint: "Payment plans and what is overdue." },
   { key: "deposits", label: "Deposits to collect", group: "money", href: "/dashboard/finance/deposits", hint: "Deposits not paid yet for upcoming visits." },
@@ -81,6 +81,25 @@ export function isHiddenPath(pathname: string, hidden: readonly string[]): boole
   if (!hidden.length) return false;
   const m = moduleOfPath(pathname);
   return Boolean(m && hidden.includes(m.key));
+}
+
+/**
+ * A style sheet that takes every link into a hidden module off the screen, wherever a page
+ * happens to carry one. The pages leave their own cards and buttons out (the patient record,
+ * the dashboard, the payment forms); this is the net under them, so that no link anywhere
+ * leads to a module the clinic switched off. Empty when nothing is hidden.
+ */
+export function hiddenLinkCss(hidden: readonly string[]): string {
+  const selectors: string[] = [];
+  for (const m of CLINIC_MODULES) {
+    if (!hidden.includes(m.key)) continue;
+    for (const href of [m.href, ...(m.also ?? [])]) {
+      selectors.push(`a[href="${href}"]`, `a[href^="${href}?"]`, `a[href^="${href}#"]`);
+      if (!(m.exact && href === m.href)) selectors.push(`a[href^="${href}/"]`);
+    }
+  }
+  // No module's pages sit under another's unless that one is `exact` (Finance); a test holds this.
+  return selectors.length ? `${selectors.join(",")}{display:none !important}` : "";
 }
 
 /** Only known keys, once each, in the list's order. */

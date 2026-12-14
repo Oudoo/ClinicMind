@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useHiddenModules } from "@/components/dashboard/hidden-modules";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Alert, Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
@@ -39,6 +40,7 @@ const money = (n: number | null) => (n === null ? "—" : `${formatNumber(n)} EG
 export function ServicesEditor({ rows, canManage }: { rows: ServiceRow[]; canManage: boolean }) {
   const [dialog, setDialog] = useState<null | { mode: "new" } | { mode: "edit"; row: ServiceRow }>(null);
   const router = useRouter();
+  const conciergeOff = useHiddenModules().isOff("/dashboard/concierge");
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
@@ -86,10 +88,14 @@ export function ServicesEditor({ rows, canManage }: { rows: ServiceRow[]; canMan
                   <Link href={`/dashboard/settings?tab=packages&q=${encodeURIComponent(r.name)}`} className="text-accent underline-offset-2 hover:underline">
                     {r.packages} {r.packages === 1 ? "package or item" : "packages and items"}
                   </Link>
-                  {" · "}
-                  <Link href="/dashboard/concierge?tab=protocols" className="text-accent underline-offset-2 hover:underline">
-                    {r.protocols ? `${r.protocols} follow-up ${r.protocols === 1 ? "protocol" : "protocols"}` : "no follow-up protocol"}
-                  </Link>
+                  {conciergeOff ? null : (
+                    <>
+                      {" · "}
+                      <Link href="/dashboard/concierge?tab=protocols" className="text-accent underline-offset-2 hover:underline">
+                        {r.protocols ? `${r.protocols} follow-up ${r.protocols === 1 ? "protocol" : "protocols"}` : "no follow-up protocol"}
+                      </Link>
+                    </>
+                  )}
                 </TD>
                 {canManage ? (
                   <TD className="pl-0 pr-3 text-right sm:px-5">

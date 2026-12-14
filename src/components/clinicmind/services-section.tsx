@@ -3,6 +3,7 @@ import type { ActingContext } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { listTreatments } from "@/modules/treatments/service";
+import { readHiddenModules } from "@/modules/clinic-modules/service";
 import { Card, SectionTitle } from "@/components/ui/primitives";
 import { ServicesEditor, type ServiceRow } from "./services-editor";
 
@@ -14,6 +15,8 @@ import { ServicesEditor, type ServiceRow } from "./services-editor";
  */
 export async function ServicesSection({ ctx }: { ctx: ActingContext }) {
   const canManage = can(ctx.role, "prices:manage");
+  // The sentence under the table points only at the modules this clinic uses.
+  const off = new Set(await readHiddenModules(ctx.tenantId));
   const [treatments, protocols, items] = await Promise.all([
     listTreatments(ctx.tenantId, { includeInactive: true }),
     db.protocol.findMany({ where: { tenantId: ctx.tenantId, status: "ACTIVE" }, select: { treatmentId: true } }),
@@ -56,14 +59,23 @@ export async function ServicesSection({ ctx }: { ctx: ActingContext }) {
         <Link href="/dashboard/settings?tab=packages" className="text-accent underline-offset-2 hover:underline">
           Packages
         </Link>{" "}
-        tab; the steps of a service&apos;s follow-up are set under{" "}
-        <Link href="/dashboard/concierge?tab=protocols" className="text-accent underline-offset-2 hover:underline">
-          Concierge → Protocols
-        </Link>
-        , and when patients are called back under{" "}
-        <Link href="/dashboard/recalls?tab=rules" className="text-accent underline-offset-2 hover:underline">
-          Recalls → Rules
-        </Link>
+        tab
+        {off.has("concierge") ? null : (
+          <>
+            ; the steps of a service&apos;s follow-up are set under{" "}
+            <Link href="/dashboard/concierge?tab=protocols" className="text-accent underline-offset-2 hover:underline">
+              Concierge → Protocols
+            </Link>
+          </>
+        )}
+        {off.has("recalls") ? null : (
+          <>
+            {off.has("concierge") ? "; when patients are called back is set under " : ", and when patients are called back under "}
+            <Link href="/dashboard/recalls?tab=rules" className="text-accent underline-offset-2 hover:underline">
+              Recalls → Rules
+            </Link>
+          </>
+        )}
         .
       </p>
     </div>

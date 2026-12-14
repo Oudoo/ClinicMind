@@ -35,6 +35,7 @@ export const CLINICAL: GuideArticle[] = [
     area: "Clinical",
     asks: ["How do I start a consultation for my next patient?", "open the consultation from the booking", "use the notes dictated at booking", "ابدأ الكشف من الموعد"],
     keywords: ["start consultation", "next patient", "booking notes", "in progress"],
+    modules: ["consultations"],
     start: { href: "/dashboard", label: "Overview" },
     steps: [
       { text: "On the Overview, on the next-appointment card, click Start consultation (or Open consultation if it's already in progress).", href: "/dashboard" },
@@ -275,6 +276,7 @@ export const CLINICAL: GuideArticle[] = [
     area: "Clinical",
     asks: ["How do I check the evidence for a drug?", "ask the library", "drug interaction evidence", "هل ينفع الدواء ده مع"],
     keywords: ["evidence", "library", "guideline", "interaction", "openevidence"],
+    modules: ["evidence"],
     start: { href: "/dashboard/consultations", label: "Consultations" },
     steps: [
       { text: "Open a draft in Review and sign.", href: "/dashboard/consultations" },
