@@ -38,3 +38,29 @@ export async function hiddenModules(page: Page): Promise<string[]> {
 
 /** Tests that change the clinic's settings run only against a server of our own, never a live demo. */
 export const OWN_SERVER = /\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(process.env.E2E_BASE_URL ?? "http://localhost:3000");
+
+/** A page's markup as a list of tags and texts: scripts, styles, templates and React's own comments left out. */
+function markupTokens(html: string): string[] {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<template[\s\S]*?<\/template>/gi, "")
+    .replace(/<!doctype[^>]*>/gi, "")
+    .split(/(?=<)/)
+    .map((t) => t.replace(/\s+/g, " ").replace(/\s*\/>$/, ">").trim())
+    .map((t) => (t.startsWith("<") ? t.replace(/^<\/?[^\s>]+|\s[^\s=>]+(?==)/g, (m) => m.toLowerCase()) : t))
+    .filter(Boolean);
+}
+
+/** The first place the page the browser shows differs from the markup the server sent, with a little around it; null when they agree. */
+export function firstMarkupDifference(sent: string, shown: string): { server: string[]; client: string[] } | null {
+  const server = markupTokens(sent);
+  const client = markupTokens(shown);
+  for (let i = 0; i < Math.max(server.length, client.length); i++) {
+    if (server[i] === client[i]) continue;
+    const around = (list: string[]) => list.slice(Math.max(0, i - 3), i + 4).map((t, k) => `${k === Math.min(i, 3) ? "→ " : "  "}${t.slice(0, 170)}`);
+    return { server: around(server), client: around(client) };
+  }
+  return null;
+}

@@ -1,0 +1,73 @@
+import { test, expect } from "@playwright/test";
+import { ANONYMOUS, OWN_SERVER, firstMarkupDifference } from "./helpers";
+
+/**
+ * The sign-in page, load after load, each in a browser that has never seen the site: its scripts
+ * take the page over without an error. Against a deployed site this runs for a few minutes, since
+ * that is when it has gone wrong: in the minutes after the app was restarted.
+ *
+ * When a load does raise an error, the report says what the server sent (against a load without
+ * the error), where the page the browser ended up with first differs from it, and which server
+ * process answered (by when it started, from the health probe), so the cause can be read off the
+ * log of a failed run.
+ */
+const LOADS = OWN_SERVER ? 8 : 45;
+const GAP_MS = OWN_SERVER ? 0 : 3_000;
+const HEADERS = ["server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform", "vary", "etag"];
+
+test("the sign-in page takes over without a script error, load after load", async ({ browser, request, baseURL }) => {
+  test.setTimeout(LOADS * (GAP_MS + 8_000) + 30_000);
+  const began = Date.now();
+  let clean: string | null = null;
+  const processes: number[] = [];
+  const timeline: string[] = [];
+  const failures: string[] = [];
+
+  for (let load = 1; load <= LOADS; load++) {
+    // Which process answers: the second it started, as the health probe tells its uptime.
+    const health = await request.get("/api/health").then((r) => r.json(), () => null);
+    const started = health?.uptimeSeconds === undefined ? null : Math.round(Date.now() / 1000 - health.uptimeSeconds);
+    let process = started === null ? -1 : processes.findIndex((p) => Math.abs(p - started) <= 2);
+    if (started !== null && process < 0) process = processes.push(started) - 1;
+
+    const context = await browser.newContext({ baseURL, storageState: ANONYMOUS });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message.split("\n")[0]!.slice(0, 140)));
+    const response = await page.goto("/login");
+    const sent = (await response?.text().catch(() => "")) ?? "";
+    // As a person or the other tests do: start typing as soon as the form is there.
+    await page.getByLabel(/e-?mail/i).fill("someone@example.test");
+    await expect(page.getByRole("button", { name: /sign in/i })).toBeEnabled();
+    await page.waitForTimeout(400);
+
+    const at = `+${Math.round((Date.now() - began) / 1000)}s`.padStart(6);
+    const who = process < 0 ? "process ?" : `process ${String.fromCharCode(65 + process)} (up ${health.uptimeSeconds}s)`;
+    if (!errors.length) {
+      clean ??= sent;
+      timeline.push(`${at}  ok     ${who}  ${sent.length} characters`);
+    } else {
+      timeline.push(`${at}  ERROR  ${who}  ${sent.length} characters`);
+      const headers = response?.headers() ?? {};
+      const shown = await page.evaluate(() => document.documentElement.outerHTML);
+      const lines = [`load ${load} at ${at}, ${who}: ${errors.join(" | ")}`];
+      lines.push(`  headers: ${HEADERS.filter((h) => headers[h]).map((h) => `${h}: ${headers[h]}`).join("; ")}`);
+      lines.push(`  as sent: ${sent.length} characters, ${sent.trimEnd().endsWith("</html>") ? "complete" : "cut short"}${clean === null ? "" : clean === sent ? ", the same as a load without the error" : `, a load without the error has ${clean.length}`}`);
+      if (clean !== null && clean !== sent) {
+        let i = 0;
+        while (i < sent.length && i < clean.length && sent[i] === clean[i]) i++;
+        lines.push(`  sent, from where it first differs: ${JSON.stringify(sent.slice(Math.max(0, i - 60), i + 200))}`);
+        lines.push(`  clean, at the same place:          ${JSON.stringify(clean.slice(Math.max(0, i - 60), i + 200))}`);
+      }
+      const difference = firstMarkupDifference(sent, shown);
+      if (difference) lines.push("  the server sent:", ...difference.server.map((l) => `    ${l}`), "  the browser has:", ...difference.client.map((l) => `    ${l}`));
+      else lines.push("  no difference between the markup sent and the page shown (scripts, styles and comments aside)");
+      failures.push(lines.join("\n"));
+    }
+    await context.close();
+    if (GAP_MS) await new Promise((done) => setTimeout(done, GAP_MS));
+  }
+
+  console.log(`sign-in page, ${LOADS} loads (${processes.length} server process${processes.length === 1 ? "" : "es"} seen):\n${timeline.join("\n")}`);
+  expect(failures, `\n${failures.join("\n\n")}\n\n${timeline.join("\n")}\n`).toEqual([]);
+});

@@ -449,8 +449,13 @@ async function status(api, request) {
   const site = await website(api, domain, false);
   const username = site.username;
   if (request.restart) {
-    await section("Restart the app (no rebuild)", async () => {
-      console.log(`  ${redact(JSON.stringify(await api.call("hosting_nodejs_restart-application", { username, domain })))}`);
+    // "restart": 2 restarts twice a few seconds apart, as a deploy that also changes the environment does.
+    const times = request.restart === true ? 1 : Math.min(3, Math.max(1, Number(request.restart) || 1));
+    await section(`Restart the app (no rebuild)${times > 1 ? `, ${times} times` : ""}`, async () => {
+      for (let i = 0; i < times; i++) {
+        if (i) await sleep(5_000);
+        console.log(`  ${redact(JSON.stringify(await api.call("hosting_nodejs_restart-application", { username, domain })))}`);
+      }
       await sleep(20_000);
     });
   }
