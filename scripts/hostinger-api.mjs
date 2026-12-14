@@ -457,6 +457,8 @@ async function status(api, request) {
         console.log(`  ${redact(JSON.stringify(await api.call("hosting_nodejs_restart-application", { username, domain })))}`);
       }
       await sleep(20_000);
+      // A restart can leave the app up with no request reaching it: never leave the site that way.
+      console.log(`  ${(await ensureHealthy(api, username, domain)).text.slice(0, 200)}`);
     });
   }
   await section("Last build", async () => {
