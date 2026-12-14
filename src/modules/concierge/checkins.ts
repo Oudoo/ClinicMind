@@ -31,9 +31,8 @@ export const MAX_PHOTO_SIDE = 1600;
  * up front instead of reading a truncated one.
  */
 export const MAX_BODY_BYTES = 9 * 1024 * 1024;
-/** Public endpoint budgets per client address, per 15 minutes (a patient retrying after a validation error stays well inside). */
-export const CHECK_IN_RATE_WINDOW_MS = 15 * 60_000;
-export const CHECK_IN_PUBLIC_GET_LIMIT = 60;
+/** Public endpoint budgets per link, per 15 minutes (lib/auth/public-link-limit.ts; a patient retrying after a validation error stays well inside). */
+export const CHECK_IN_PUBLIC_GET_LIMIT = 120;
 export const CHECK_IN_PUBLIC_POST_LIMIT = 20;
 /** A link answers for this long after its message went out (late answers to a missed step included). */
 export const LINK_TTL_MS = 7 * 86_400_000;

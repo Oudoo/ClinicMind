@@ -35,10 +35,12 @@ import { hashIntakeToken, isPlausibleIntakeToken, issueIntakeToken } from "@/mod
 
 export const DEFAULT_LINK_TTL_DAYS = 14;
 export const INTAKE_REVIEW_PATH = "/dashboard/patients/intake";
-/** Public endpoint budgets per client IP per 15 minutes. */
-export const INTAKE_RATE_WINDOW_MS = 15 * 60 * 1000;
-export const INTAKE_PUBLIC_GET_LIMIT = 60;
-export const INTAKE_PUBLIC_POST_LIMIT = 10;
+/**
+ * Public endpoint budgets per link per 15 minutes (lib/auth/public-link-limit.ts). A desk link is
+ * shared by every new patient at the reception, so these are sized for a busy morning on one link.
+ */
+export const INTAKE_PUBLIC_GET_LIMIT = 300;
+export const INTAKE_PUBLIC_POST_LIMIT = 60;
 
 export class IntakeError extends Error {
   constructor(

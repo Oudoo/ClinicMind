@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { EMBED_COOKIE, SESSION_COOKIE } from "@/lib/auth/constants";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp } from "@/lib/auth/request";
+import { countLimit, refundCount, type RateLimitResult } from "@/lib/auth/rate-limit";
 import { getEmbedOrigins } from "@/lib/embed-origins";
+import { hiddenModulesOf, rememberedIdentity, resolveIdentity, type ProxyIdentity } from "@/lib/proxy-identity";
+import { moduleOfPath } from "@/modules/clinic-modules/registry";
 
 /**
  * Request proxy (the Next.js 16 successor of `middleware.ts`; runs on the Node.js runtime).
@@ -9,31 +12,60 @@ import { getEmbedOrigins } from "@/lib/embed-origins";
  *  - Sends dashboard visitors who carry no credential cookie at all to /login,
  *    preserving the requested path. This is a cheap short-circuit without a DB
  *    round trip; the dashboard layout performs the authoritative session check.
- *  - Rate-limits the API per client address, with tighter budgets on the AI and
- *    token-minting endpoints. State is per process; the per-account
- *    lockouts in lib/auth are database-backed.
+ *  - Budgets the API: a signed-in person's requests against their own session,
+ *    everything else against the address it comes from (see "Request budgets").
+ *    State is per process; the per-account lockouts in lib/auth are
+ *    database-backed.
+ *  - Does not serve the pages of a module the clinic switched off (Settings,
+ *    Modules): the request is answered with the "switched off" page instead,
+ *    on a full load and on a navigation inside the app alike.
  *  - Emits the Content-Security-Policy. `/embed/<slug>` may be framed only by
  *    that tenant's allow-listed origins; every other page refuses to be
  *    framed at all.
  */
 export async function proxy(req: NextRequest) {
-  const { pathname, search } = req.nextUrl;
+  const { search } = req.nextUrl;
+  const pathname = canonicalPath(req.nextUrl.pathname);
 
   if (pathname.startsWith("/api/")) {
-    const limited = apiRateLimit(req, pathname);
+    const limited = await apiRateLimit(req, pathname);
     if (limited) return limited;
   }
 
-  if (isDashboardPath(pathname) && !req.cookies.has(SESSION_COOKIE) && !req.cookies.has(EMBED_COOKIE)) {
-    const login = new URL("/login", req.url);
-    login.searchParams.set("next", `${pathname}${search}`);
-    return withSecurityHeaders(NextResponse.redirect(login), pathname, null);
+  if (isDashboardPath(pathname)) {
+    if (!req.cookies.has(SESSION_COOKIE) && !req.cookies.has(EMBED_COOKIE)) {
+      const login = new URL("/login", req.url);
+      login.searchParams.set("next", `${pathname}${search}`);
+      return withSecurityHeaders(NextResponse.redirect(login), pathname, null);
+    }
+    const off = await switchedOffModule(req, pathname);
+    if (off) {
+      const notice = new URL(MODULE_OFF_PATH, req.url);
+      notice.searchParams.set("m", off);
+      return withSecurityHeaders(NextResponse.rewrite(notice), pathname, null);
+    }
   }
 
   const embedSlug = embedSlugOf(pathname);
   const frameAncestors = embedSlug ? await embedFrameAncestors(embedSlug) : null;
 
   return withSecurityHeaders(NextResponse.next(), pathname, frameAncestors);
+}
+
+/**
+ * The path as the router will read it. The router decodes percent-escapes
+ * before it matches a page, so `/dashboard/%65vidence` is the evidence page
+ * and `/api/%61ssistant` the assistant: every check here is made on the
+ * decoded path, or an escaped letter would walk past all of them.
+ */
+function canonicalPath(raw: string): string {
+  if (!raw.includes("%")) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // Not valid escapes: the router refuses it too.
+    return raw;
+  }
 }
 
 function isDashboardPath(pathname: string): boolean {
@@ -51,55 +83,114 @@ async function embedFrameAncestors(slug: string): Promise<string> {
   return `'self' ${cfg.origins.join(" ")}`;
 }
 
-// ── Rate limiting ────────────────────────────────────────────────────────────
+// ── Hidden modules ───────────────────────────────────────────────────────────
+
+/** The page shown in place of a module the clinic switched off. */
+const MODULE_OFF_PATH = "/dashboard/module-off";
+
+/**
+ * The key of the module this page belongs to when its clinic switched it off,
+ * else null. Only pages that belong to a module cost a lookup (cached: the
+ * session for a minute, the clinic's list for a few seconds).
+ */
+async function switchedOffModule(req: NextRequest, pathname: string): Promise<string | null> {
+  const clinicModule = moduleOfPath(pathname);
+  if (!clinicModule) return null;
+  const { who } = await identify(req, false);
+  // Not signed in after all: the layout sends them to sign in.
+  if (!who) return null;
+  const hidden = await hiddenModulesOf(who.tenantId);
+  return hidden.includes(clinicModule.key) ? clinicModule.key : null;
+}
+
+// ── Request budgets ──────────────────────────────────────────────────────────
+//
+// A whole clinic usually sits behind one network address, so nothing a
+// signed-in person does is counted against the address: each session has its
+// own budget, sized so that no person at a screen comes near it (twenty
+// requests a second, sustained for five minutes) while a script in a loop is
+// stopped. However many people work behind one address, they never share one.
+//
+// What carries no valid sign-in is counted against its address: the public
+// pages' calls, requests with a dead or invented cookie, the server-to-server
+// calls. A request that carries a cookie is counted there first and given back
+// once the cookie proves to be a real session, so a flood of invented cookies
+// is stopped before it costs a database lookup each.
 
 const WINDOW_MS = 5 * 60 * 1000;
-const LIMITS: { test: (p: string) => boolean; limit: number; name: string }[] = [
-  {
-    test: (p) =>
-      p === "/api/assistant" ||
-      p === "/api/consultations/extract" ||
-      p === "/api/consultations/transcribe" ||
-      /^\/api\/patients\/[^/]+\/history\/extract$/.test(p),
-    limit: 40,
-    name: "ai",
-  },
-  { test: (p) => p === "/api/embed/token", limit: 60, name: "embed-token" },
-  { test: () => true, limit: 600, name: "api" },
-];
+/** Every request of one signed-in session. */
+const SESSION_LIMIT = 6_000;
+/**
+ * The AI endpoints (each call costs money at the provider), per person across
+ * all their sessions: signing in again does not buy a new budget. Sized for an
+ * account several people share at one desk.
+ */
+const USER_AI_LIMIT = 300;
+/** Everything from one address that carries no valid sign-in. */
+const ANONYMOUS_LIMIT = 6_000;
+/** Minting embed sessions: the embedding site's own server calls this, once per page load of each of its users. */
+const EMBED_TOKEN_LIMIT = 1_200;
+/** Inbound message webhooks from one address (the provider's servers). */
+const WEBHOOK_LIMIT = 12_000;
 
-function apiRateLimit(req: NextRequest, pathname: string): NextResponse | null {
-  // Authentication endpoints have their own per-e-mail and per-IP budgets.
+function isAiPath(p: string): boolean {
+  return (
+    p === "/api/assistant" ||
+    p === "/api/consultations/extract" ||
+    p === "/api/consultations/transcribe" ||
+    /^\/api\/patients\/[^/]+\/history\/extract$/.test(p)
+  );
+}
+
+/**
+ * Whose request this is. It is counted against its address first and given
+ * back when its cookie proves to be a real session; an address that is out of
+ * budget gets no more lookups for cookies not seen before, while the sessions
+ * already known there keep working. `anonymous` is the address's verdict, for
+ * a request that turns out to belong to nobody.
+ */
+async function identify(req: NextRequest, bearerToo: boolean): Promise<{ who: ProxyIdentity | null; anonymous: RateLimitResult }> {
+  const anonymousKey = `anonymous:${clientAddress(req)}`;
+  const anonymous = countLimit(anonymousKey, ANONYMOUS_LIMIT, WINDOW_MS);
+  const sessionToken = req.cookies.get(SESSION_COOKIE)?.value ?? null;
+  const bearer = bearerToo ? req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || null : null;
+  const embedToken = req.cookies.get(EMBED_COOKIE)?.value ?? bearer;
+  if (!sessionToken && !embedToken) return { who: null, anonymous };
+
+  if (!anonymous.ok) return { who: rememberedIdentity(sessionToken, embedToken), anonymous };
+  const who = await resolveIdentity(sessionToken, embedToken);
+  if (who) refundCount(anonymousKey);
+  return { who, anonymous };
+}
+
+async function apiRateLimit(req: NextRequest, pathname: string): Promise<NextResponse | null> {
+  // Sign-in, password and health endpoints keep their own budgets (failed attempts per address and per account).
   if (pathname.startsWith("/api/auth/") || pathname === "/api/health") return null;
-  const ip = clientAddress(req);
-  for (const rule of LIMITS) {
-    if (!rule.test(pathname)) continue;
-    const result = rateLimit(`${rule.name}:${ip}`, rule.limit, WINDOW_MS);
-    if (!result.ok) {
-      return NextResponse.json(
-        { error: "rate_limited", retryAfterSeconds: result.retryAfterSeconds },
-        { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds), "Cache-Control": "no-store" } },
-      );
-    }
-    if (rule.name !== "api") {
-      // Specific budgets also count against the general one.
-      const general = rateLimit(`api:${ip}`, 600, WINDOW_MS);
-      if (!general.ok) {
-        return NextResponse.json(
-          { error: "rate_limited", retryAfterSeconds: general.retryAfterSeconds },
-          { status: 429, headers: { "Retry-After": String(general.retryAfterSeconds) } },
-        );
-      }
-    }
-    return null;
-  }
+  const address = clientAddress(req);
+  if (pathname === "/api/embed/token") return verdict(countLimit(`embed-token:${address}`, EMBED_TOKEN_LIMIT, WINDOW_MS));
+  // Message webhooks arrive from the provider's few addresses for every clinic at once, so they
+  // get a budget of their own; the route verifies each one and budgets them per clinic.
+  if (pathname.startsWith("/api/integrations/messaging/inbound/")) return verdict(countLimit(`webhook:${address}`, WEBHOOK_LIMIT, WINDOW_MS));
+
+  const { who, anonymous } = await identify(req, true);
+  if (!who) return verdict(anonymous);
+
+  const session = countLimit(`session:${who.key}`, SESSION_LIMIT, WINDOW_MS);
+  if (!session.ok) return verdict(session);
+  if (isAiPath(pathname)) return verdict(countLimit(`ai:${who.userKey}`, USER_AI_LIMIT, WINDOW_MS));
   return null;
 }
 
+function verdict(result: RateLimitResult): NextResponse | null {
+  if (result.ok) return null;
+  return NextResponse.json(
+    { error: "rate_limited", retryAfterSeconds: result.retryAfterSeconds },
+    { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds), "Cache-Control": "no-store" } },
+  );
+}
+
 function clientAddress(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  const first = forwarded?.split(",")[0]?.trim();
-  return (first || req.headers.get("x-real-ip") || "unknown").slice(0, 64);
+  return clientIp(req) ?? "unknown";
 }
 
 // ── Security headers ─────────────────────────────────────────────────────────

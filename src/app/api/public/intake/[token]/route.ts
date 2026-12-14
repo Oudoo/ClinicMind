@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
-import { handleApiError, notFound, tooManyRequests } from "@/lib/api";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { handleApiError, notFound } from "@/lib/api";
+import { withLinkBudget } from "@/lib/auth/public-link-limit";
 import { clientIp } from "@/lib/auth/request";
 import {
   INTAKE_PUBLIC_GET_LIMIT,
   INTAKE_PUBLIC_POST_LIMIT,
-  INTAKE_RATE_WINDOW_MS,
   getPublicIntake,
   submitPublicIntake,
 } from "@/modules/intake/service";
@@ -30,14 +29,12 @@ function requestHost(req: Request): string | null {
  */
 export async function GET(req: Request, { params }: Params) {
   try {
-    const ip = clientIp(req) ?? "unknown";
-    const limit = rateLimit(`intake:get:ip:${ip}`, INTAKE_PUBLIC_GET_LIMIT, INTAKE_RATE_WINDOW_MS);
-    if (!limit.ok) return tooManyRequests(limit.retryAfterSeconds);
-
     const { token } = await params;
-    const intake = await getPublicIntake(token, { host: requestHost(req) });
-    if (!intake) return notFound();
-    return NextResponse.json(intake, { headers: NO_STORE });
+    return await withLinkBudget("intake:get", req, token, INTAKE_PUBLIC_GET_LIMIT, async () => {
+      const intake = await getPublicIntake(token, { host: requestHost(req) });
+      if (!intake) return notFound();
+      return NextResponse.json(intake, { headers: NO_STORE });
+    });
   } catch (err) {
     return handleApiError(err);
   }
@@ -45,22 +42,24 @@ export async function GET(req: Request, { params }: Params) {
 
 /**
  * `POST /api/public/intake/[token]` with the form (see `IntakeFormInput`) →
- * `{ ok: true }`; 422 with field errors, 404 for a dead token, 429 when an IP
- * submits too often. Creates the PENDING submission, bumps the link's uses
+ * `{ ok: true }`; 422 with field errors, 404 for a dead token, 429 when a link
+ * is submitted too often or an address keeps asking for dead links. Creates the PENDING submission, bumps the link's uses
  * and notifies reception.
  */
 export async function POST(req: Request, { params }: Params) {
   try {
-    const ip = clientIp(req) ?? "unknown";
-    const limit = rateLimit(`intake:post:ip:${ip}`, INTAKE_PUBLIC_POST_LIMIT, INTAKE_RATE_WINDOW_MS);
-    if (!limit.ok) return tooManyRequests(limit.retryAfterSeconds);
-
     const { token } = await params;
-    const body: unknown = await req.json().catch(() => null);
-    const result = await submitPublicIntake(token, body ?? {}, { ip: clientIp(req), host: requestHost(req) });
-    if (!result) return notFound();
-    return NextResponse.json(result, { headers: NO_STORE });
+    return await withLinkBudget("intake:post", req, token, INTAKE_PUBLIC_POST_LIMIT, async () => {
+      try {
+        const body: unknown = await req.json().catch(() => null);
+        const result = await submitPublicIntake(token, body ?? {}, { ip: clientIp(req), host: requestHost(req) });
+        if (!result) return notFound();
+        return NextResponse.json(result, { headers: NO_STORE });
+      } catch (err) {
+        return intakeErrorResponse(err) ?? handleApiError(err);
+      }
+    });
   } catch (err) {
-    return intakeErrorResponse(err) ?? handleApiError(err);
+    return handleApiError(err);
   }
 }

@@ -25,17 +25,23 @@ export const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 128;
 
-/** Rate limits for the authentication endpoints (sliding window, per process). */
+/**
+ * Rate limits for the authentication endpoints (sliding window, per process).
+ *
+ * A whole clinic signs in from one network address, so the sign-in and
+ * set-password budgets count failures only: forty people signing in at the
+ * start of a shift use none of them.
+ */
 export const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
-/** Sign-in attempts allowed per client IP per window. */
-export const LOGIN_IP_LIMIT = 30;
-/** Sign-in attempts allowed per e-mail address per window. */
+/** Failed sign-ins allowed per client address per window. */
+export const LOGIN_IP_LIMIT = 100;
+/** Failed sign-ins allowed per e-mail address per window. */
 export const LOGIN_EMAIL_LIMIT = 10;
 /** Failed sign-ins (recorded in `LoginEvent`) before an account is locked for the window. */
 export const LOGIN_LOCKOUT_FAILURES = 10;
-/** Password-reset requests allowed per client IP per window. */
-export const RESET_IP_LIMIT = 10;
+/** Password-reset requests allowed per client address per window (each one may send an e-mail). */
+export const RESET_IP_LIMIT = 30;
 /** Password-reset requests allowed per e-mail address per window. */
 export const RESET_EMAIL_LIMIT = 3;
-/** Set-password submissions allowed per client IP per window. */
-export const SET_PASSWORD_IP_LIMIT = 10;
+/** Set-password submissions with a dead or wrong link allowed per client address per window. */
+export const SET_PASSWORD_IP_LIMIT = 30;

@@ -13,6 +13,8 @@ import type { Procedure } from "@prisma/client";
 // Tests seed and inspect across clinics: the system connection, outside row-level security.
 import { systemDb as db, withoutScope } from "@/lib/db";
 import { resetRateLimits } from "@/lib/auth/rate-limit";
+import { PUBLIC_LINK_MISS_LIMIT } from "@/lib/auth/public-link-limit";
+import { CHECK_IN_PUBLIC_GET_LIMIT } from "@/modules/concierge/checkins";
 import { ensureDefaultTreatments } from "@/modules/treatments/service";
 import { dedupeFollowUps, enrolOnSignedProcedure } from "@/modules/concierge/service";
 import { markMissedTasks, runConciergeDispatchForTenant, dispatchDueTasks } from "@/modules/concierge/dispatch";
@@ -519,13 +521,21 @@ describe.skipIf(!dbTestsEnabled)("concierge", () => {
       expect(answeredPhoto).toMatchObject({ status: "ANSWERED", checkIn: { photoIds: [doc.id], triage: "OK" } });
     });
 
-    it("rate-limits an address that keeps asking", async () => {
+    it("rate-limits an address that keeps asking for dead links, and one link asked too often", async () => {
       resetRateLimits();
-      const req = () => request("/api/public/check-in/short", { headers: { "x-forwarded-for": "10.200.0.1" } });
-      for (let i = 0; i < 60; i++) expect((await publicGet(req(), tokenParams("short"))).status).toBe(404);
-      const limited = await publicGet(req(), tokenParams("short"));
+      const from = (address: string) => (token: string) => publicGet(request(`/api/public/check-in/${token}`, { headers: { "x-forwarded-for": address } }), tokenParams(token));
+      // One dead link over and over: that link's own budget.
+      const same = from("10.200.0.1");
+      for (let i = 0; i < CHECK_IN_PUBLIC_GET_LIMIT; i++) expect((await same("short")).status).toBe(404);
+      const limited = await same("short");
       expect(limited.status).toBe(429);
       expect(limited.headers.get("retry-after")).toBeTruthy();
+      // Many different dead links: the address's budget of misses, after which it gets no link at all.
+      const guessing = from("10.200.0.2");
+      for (let i = 0; i < PUBLIC_LINK_MISS_LIMIT; i++) expect((await guessing(`guess-${i}`)).status).toBe(404);
+      expect((await guessing("guess-again")).status).toBe(429);
+      // Someone at another address is untouched by either.
+      expect((await from("10.200.0.3")("short")).status).toBe(404);
       resetRateLimits();
     });
   });

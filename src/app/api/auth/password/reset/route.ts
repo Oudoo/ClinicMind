@@ -4,7 +4,7 @@ import { handleApiError, tooManyRequests } from "@/lib/api";
 import { setPasswordWithToken } from "@/lib/auth/auth-tokens";
 import { AUTH_RATE_WINDOW_MS, SESSION_COOKIE, SET_PASSWORD_IP_LIMIT } from "@/lib/auth/constants";
 import { PasswordSchema } from "@/lib/auth/password";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { forgive, rateLimit } from "@/lib/auth/rate-limit";
 import { clientIp, crossOriginRejected, isSameOrigin, userAgent } from "@/lib/auth/request";
 import { sessionCookieOptions } from "@/lib/auth/session";
 
@@ -25,14 +25,22 @@ export async function POST(req: Request) {
     if (!isSameOrigin(req)) return crossOriginRejected();
 
     const ip = clientIp(req) ?? "unknown";
-    const byIp = rateLimit(`set-password:ip:${ip}`, SET_PASSWORD_IP_LIMIT, AUTH_RATE_WINDOW_MS);
+    // A budget of wrong or dead links: counted before the link is checked, forgiven when it is
+    // good, so a clinic's new staff all setting their passwords from one address use none of it.
+    const ipKey = `set-password:ip:${ip}`;
+    const byIp = rateLimit(ipKey, SET_PASSWORD_IP_LIMIT, AUTH_RATE_WINDOW_MS);
     if (!byIp.ok) return tooManyRequests(byIp.retryAfterSeconds);
 
-    const body = Body.parse(await req.json());
-    const result = await setPasswordWithToken(body.token, body.password, {
-      ip,
-      userAgent: userAgent(req),
-    });
+    let result: Awaited<ReturnType<typeof setPasswordWithToken>>;
+    try {
+      const body = Body.parse(await req.json());
+      result = await setPasswordWithToken(body.token, body.password, { ip, userAgent: userAgent(req) });
+    } catch (err) {
+      // A password that does not meet the rules, or a fault: not a wrong link.
+      forgive(ipKey);
+      throw err;
+    }
+    if (result.ok) forgive(ipKey);
 
     if (!result.ok) {
       return NextResponse.json({ error: `${result.reason}_token` }, { status: 400 });

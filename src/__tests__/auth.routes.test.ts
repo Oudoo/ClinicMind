@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // Tests seed and inspect across clinics: the system connection, outside row-level security.
 import { systemDb as db } from "@/lib/db";
 import { issueAuthToken } from "@/lib/auth/auth-tokens";
-import { LOGIN_EMAIL_LIMIT, LOGIN_LOCKOUT_FAILURES, SESSION_COOKIE } from "@/lib/auth/constants";
+import { LOGIN_EMAIL_LIMIT, LOGIN_IP_LIMIT, LOGIN_LOCKOUT_FAILURES, SESSION_COOKIE } from "@/lib/auth/constants";
 import { resetRateLimits } from "@/lib/auth/rate-limit";
 import { hashToken } from "@/lib/auth/tokens";
 import { POST as login } from "@/app/api/auth/login/route";
@@ -154,7 +154,7 @@ describe.skipIf(!dbTestsEnabled)("authentication routes", () => {
       expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     });
 
-    it("throttles repeated attempts per e-mail address", async () => {
+    it("throttles repeated failures per e-mail address", async () => {
       const email = "guess-me@example.test";
       for (let i = 0; i < LOGIN_EMAIL_LIMIT; i++) {
         const res = await login(request("/api/auth/login", { body: { email, password: "nope nope nope" } }));
@@ -163,6 +163,37 @@ describe.skipIf(!dbTestsEnabled)("authentication routes", () => {
       const res = await login(request("/api/auth/login", { body: { email, password: "nope nope nope" } }));
       expect(res.status).toBe(429);
       expect((await res.json()).error).toBe("rate_limited");
+    });
+
+    it("holds the budget against guesses sent at the same moment", async () => {
+      const email = "guess-me-at-once@example.test";
+      const from = { "x-forwarded-for": "203.0.113.90" };
+      const all = await Promise.all(
+        Array.from({ length: LOGIN_EMAIL_LIMIT + 15 }, () => login(request("/api/auth/login", { body: { email, password: "nope nope nope" }, headers: from }))),
+      );
+      const statuses = all.map((r) => r.status);
+      expect(statuses.filter((s) => s === 401)).toHaveLength(LOGIN_EMAIL_LIMIT);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(15);
+    });
+
+    it("counts failures only: a whole clinic signing in from one address, or one shared account, is never throttled", async () => {
+      const office = { "x-forwarded-for": "203.0.113.77" };
+      const shared = await createUser({ tenantId, password: PASSWORD });
+      // More sign-ins than either budget, all correct: one account at twelve desks, a shift starting.
+      for (let i = 0; i < LOGIN_EMAIL_LIMIT + 5; i++) {
+        const res = await login(request("/api/auth/login", { body: { email: shared.email, password: PASSWORD }, headers: office }));
+        expect(res.status, `sign-in ${i + 1}`).toBe(200);
+      }
+      // Wrong passwords from that address are what is counted, across accounts.
+      for (let i = 0; i < LOGIN_IP_LIMIT; i++) {
+        const res = await login(request("/api/auth/login", { body: { email: `nobody-${i}@example.test`, password: "nope nope nope" }, headers: office }));
+        expect(res.status).toBe(401);
+      }
+      const blocked = await login(request("/api/auth/login", { body: { email: shared.email, password: PASSWORD }, headers: office }));
+      expect(blocked.status).toBe(429);
+      // Another address is unaffected.
+      const elsewhere = await login(request("/api/auth/login", { body: { email: shared.email, password: PASSWORD }, headers: { "x-forwarded-for": "203.0.113.78" } }));
+      expect(elsewhere.status).toBe(200);
     });
 
     it("rejects a cross-origin submission", async () => {

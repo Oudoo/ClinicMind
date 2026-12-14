@@ -9,7 +9,7 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth/constants";
 import { authenticateWithPassword } from "@/lib/auth/login";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { forgive, rateLimit } from "@/lib/auth/rate-limit";
 import {
   clientIp,
   crossOriginRejected,
@@ -50,19 +50,41 @@ export async function POST(req: Request) {
     const email = normalizeEmail(body.email);
     const ip = clientIp(req) ?? "unknown";
 
-    const byIp = rateLimit(`login:ip:${ip}`, LOGIN_IP_LIMIT, AUTH_RATE_WINDOW_MS);
+    // Budgets of failures: each attempt is counted before the password is checked (so a burst of
+    // guesses at the same moment cannot all slip in) and forgiven once it proves right. People who
+    // sign in correctly use none of either budget, however many of them share the clinic's address
+    // (or one account at the front desk).
+    const ipKey = `login:ip:${ip}`;
+    const emailKey = `login:email:${email}`;
+    const byIp = rateLimit(ipKey, LOGIN_IP_LIMIT, AUTH_RATE_WINDOW_MS);
     if (!byIp.ok) return tooManyRequests(byIp.retryAfterSeconds);
-    const byEmail = rateLimit(`login:email:${email}`, LOGIN_EMAIL_LIMIT, AUTH_RATE_WINDOW_MS);
-    if (!byEmail.ok) return tooManyRequests(byEmail.retryAfterSeconds);
+    const byEmail = rateLimit(emailKey, LOGIN_EMAIL_LIMIT, AUTH_RATE_WINDOW_MS);
+    if (!byEmail.ok) {
+      forgive(ipKey);
+      return tooManyRequests(byEmail.retryAfterSeconds);
+    }
 
-    const result = await authenticateWithPassword({
-      email,
-      password: body.password,
-      tenantSlug: body.tenant || null,
-      ip,
-      userAgent: userAgent(req),
-    });
+    let result: Awaited<ReturnType<typeof authenticateWithPassword>>;
+    try {
+      result = await authenticateWithPassword({
+        email,
+        password: body.password,
+        tenantSlug: body.tenant || null,
+        ip,
+        userAgent: userAgent(req),
+      });
+    } catch (err) {
+      // Not a wrong password: the attempt is not held against anyone.
+      forgive(ipKey);
+      forgive(emailKey);
+      throw err;
+    }
 
+    // `tenant_required` means the password was right and only the clinic is still to be chosen.
+    if (result.ok || result.reason === "tenant_required") {
+      forgive(ipKey);
+      forgive(emailKey);
+    }
     if (!result.ok) {
       if (result.reason === "locked") {
         return tooManyRequests(result.retryAfterSeconds, "account_locked");

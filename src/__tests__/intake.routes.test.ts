@@ -19,7 +19,8 @@ import { GET as submissionsRoute } from "@/app/api/intake/submissions/route";
 import { POST as acceptRoute } from "@/app/api/intake/submissions/[id]/accept/route";
 import { POST as rejectRoute } from "@/app/api/intake/submissions/[id]/reject/route";
 import { GET as publicGetRoute, POST as publicPostRoute } from "@/app/api/public/intake/[token]/route";
-import { linkStatus, whatsappShare } from "@/modules/intake/service";
+import { INTAKE_PUBLIC_POST_LIMIT, linkStatus, whatsappShare } from "@/modules/intake/service";
+import { PUBLIC_LINK_MISS_LIMIT } from "@/lib/auth/public-link-limit";
 import { hashIntakeToken, issueIntakeToken } from "@/modules/intake/tokens";
 import { createTenant, createUser, dbTestsEnabled, deleteTenants, request, sessionCookieFor } from "@/test/db";
 
@@ -302,18 +303,32 @@ describe.skipIf(!dbTestsEnabled)("intake routes", () => {
       expect(results.map((r) => r.res.status)).toEqual([200, 200, 200]);
     });
 
-    it("rate-limits submissions per address", async () => {
+    it("budgets submissions per link, not per address: a waiting room on the clinic's network shares nothing", async () => {
       const headers = { "x-forwarded-for": "10.200.0.1" };
+      const post = (token: string) => withoutScope(() => publicPostRoute(request(`/api/public/intake/${token}`, { method: "POST", body: {}, headers }), tokenParams(token)));
       const statuses: number[] = [];
-      for (let i = 0; i < 11; i++) {
-        const res = await publicPostRoute(
-          request(`/api/public/intake/${deskLink.token}`, { method: "POST", body: {}, headers }),
-          tokenParams(deskLink.token),
-        );
-        statuses.push(res.status);
-      }
-      expect(statuses.slice(0, 10).every((s) => s === 422)).toBe(true);
-      expect(statuses[10]).toBe(429);
+      for (let i = 0; i < INTAKE_PUBLIC_POST_LIMIT + 1; i++) statuses.push((await post(deskLink.token)).status);
+      expect(statuses.slice(0, INTAKE_PUBLIC_POST_LIMIT).every((s) => s === 422)).toBe(true);
+      expect(statuses[INTAKE_PUBLIC_POST_LIMIT]).toBe(429);
+      // The same address on another link is served, and reading the busy link still works.
+      const other = await createLink({ kind: "OPEN", label: "Second desk" });
+      expect((await post(other.token)).status).toBe(422);
+      const read = await withoutScope(() => publicGetRoute(request(`/api/public/intake/${deskLink.token}`, { headers }), tokenParams(deskLink.token)));
+      expect(read.status).toBe(200);
+      resetRateLimits();
+    });
+
+    it("stops an address that keeps asking for links that do not exist", async () => {
+      resetRateLimits();
+      const headers = { "x-forwarded-for": "10.200.0.2" };
+      const get = (token: string) => withoutScope(() => publicGetRoute(request(`/api/public/intake/${token}`, { headers }), tokenParams(token)));
+      for (let i = 0; i < PUBLIC_LINK_MISS_LIMIT; i++) expect((await get(`made-up-${i}`)).status).toBe(404);
+      expect((await get("made-up-again")).status).toBe(429);
+      // Even a real link is refused from there until the window passes; other addresses are served.
+      expect((await get(deskLink.token)).status).toBe(429);
+      const elsewhere = await withoutScope(() => publicGetRoute(request(`/api/public/intake/${deskLink.token}`, { headers: { "x-forwarded-for": "10.200.0.3" } }), tokenParams(deskLink.token)));
+      expect(elsewhere.status).toBe(200);
+      resetRateLimits();
     });
   });
 
