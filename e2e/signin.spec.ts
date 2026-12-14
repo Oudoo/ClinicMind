@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { ANONYMOUS, OWN_SERVER, firstMarkupDifference, resourceDifferences, watchResources } from "./helpers";
+import { ANONYMOUS, OWN_SERVER, findReactScript, firstMarkupDifference, resourceDifferences, traceTakeover, watchResources } from "./helpers";
 
 /**
  * The sign-in page, load after load, each in a browser that has never seen the site: its scripts
@@ -31,6 +31,8 @@ test("the sign-in page takes over without a script error, load after load", asyn
   const timeline: string[] = [];
   const failures: string[] = [];
   const at = () => `+${Math.round((Date.now() - began) / 1000)}s`.padStart(6);
+  const reactScript = await findReactScript(request, "/login");
+  let cleanEvents: string[] | null = null;
 
   for (let load = 1; load <= LOADS; load++) {
     if (BURST_BEFORE.includes(load)) {
@@ -48,25 +50,30 @@ test("the sign-in page takes over without a script error, load after load", asyn
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message.split("\n")[0]!.slice(0, 140)));
     const resources = watchResources(page);
+    const trace = await traceTakeover(page, reactScript);
     const response = await page.goto("/login");
     const sent = (await response?.text().catch(() => "")) ?? "";
     const headers = response?.headers() ?? {};
     const who = headers["x-app-instance"] ?? "?";
     if (who !== "?") instances.add(who);
-    // As a person or the other tests do: start typing as soon as the form is there.
-    await page.getByLabel(/e-?mail/i).fill("someone@example.test");
+    // As a person or the other tests do: start typing as soon as the form is there. Every third
+    // load leaves the form alone, to tell whether the typing has a part in an error.
+    const typed = load % 3 !== 0;
+    if (typed) await page.getByLabel(/e-?mail/i).fill("someone@example.test");
     await expect(page.getByRole("button", { name: /sign in/i })).toBeEnabled();
     await page.waitForTimeout(400);
 
     const files = await resources.read();
+    const taken = await trace.read();
     if (!errors.length) {
       clean ??= sent;
       cleanFiles ??= files;
-      timeline.push(`${at()}  ok     process ${who}  ${sent.length} characters`);
+      cleanEvents ??= taken.events;
+      timeline.push(`${at()}  ok     process ${who}  ${sent.length} characters${typed ? "" : "  (nothing typed)"}`);
     } else {
-      timeline.push(`${at()}  ERROR  process ${who}  ${sent.length} characters`);
+      timeline.push(`${at()}  ERROR  process ${who}  ${sent.length} characters${typed ? "" : "  (nothing typed)"}`);
       const shown = await page.evaluate(() => document.documentElement.outerHTML);
-      const lines = [`load ${load} at ${at()}, process ${who}: ${errors.join(" | ")}`];
+      const lines = [`load ${load} at ${at()}, process ${who}${typed ? "" : ", nothing typed"}: ${errors.join(" | ")}`];
       lines.push(`  headers: ${HEADERS.filter((h) => headers[h]).map((h) => `${h}: ${headers[h]}`).join("; ")}`);
       lines.push(`  as sent: ${sent.length} characters, ${sent.trimEnd().endsWith("</html>") ? "complete" : "cut short"}${clean === null ? "" : clean === sent ? ", the same as a load without the error" : `, a load without the error has ${clean.length}`}`);
       if (clean !== null && clean !== sent) {
@@ -75,6 +82,8 @@ test("the sign-in page takes over without a script error, load after load", asyn
         lines.push(`  sent, from where it first differs: ${JSON.stringify(sent.slice(Math.max(0, i - 60), i + 200))}`);
         lines.push(`  clean, at the same place:          ${JSON.stringify(clean.slice(Math.max(0, i - 60), i + 200))}`);
       }
+      lines.push(taken.miss ? "  where React gave up:" : `  where React gave up: not recorded (${taken.instrumented ? "its script was read, the place was not reached" : "its script was not found"})`, ...(taken.miss ?? []).map((l) => `    ${l}`));
+      lines.push("  what happened in the page, in order:", ...taken.events.map((l) => `    ${l}`));
       const difference = firstMarkupDifference(sent, shown);
       if (difference) lines.push("  the server sent:", ...difference.server.map((l) => `    ${l}`), "  the browser has:", ...difference.client.map((l) => `    ${l}`));
       else lines.push("  no difference between the markup sent and the page shown (scripts, styles and comments aside)");
@@ -89,6 +98,7 @@ test("the sign-in page takes over without a script error, load after load", asyn
     if (GAP_MS) await new Promise((done) => setTimeout(done, GAP_MS));
   }
 
+  if (cleanEvents) timeline.push("a load without the error, what happened in the page, in order:", ...cleanEvents.map((l) => `    ${l}`));
   console.log(`sign-in page, ${LOADS} loads, ${instances.size} server process${instances.size === 1 ? "" : "es"} seen (${[...instances].join(", ")}):\n${timeline.join("\n")}`);
   expect(failures, `\n${failures.join("\n\n")}\n\n${timeline.join("\n")}\n`).toEqual([]);
 });
