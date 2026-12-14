@@ -1,5 +1,6 @@
 {
   "action": "status",
   "domain": "cm.growcdx.com",
-  "requestedAt": "2026-10-29T15:45Z"
+  "logPeriod": "1h",
+  "requestedAt": "2026-12-14T17:45Z"
 }
