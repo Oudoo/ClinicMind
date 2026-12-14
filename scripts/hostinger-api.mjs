@@ -392,6 +392,25 @@ function envNames(answer) {
   return answer && typeof answer === "object" ? Object.keys(answer) : [];
 }
 
+/**
+ * The upload that starts a build, tried again when the network failed before anything was sent
+ * (the request that opens the upload never connected): nothing reached Hostinger, so a second
+ * try cannot start a second build. Any other failure is passed on as it is.
+ */
+async function uploadAndStart(start, waits = [30_000, 60_000]) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await start();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const neverSent = /Pre-upload request failed/i.test(message) && /ETIMEDOUT|ENETUNREACH|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up/i.test(message);
+      if (!neverSent || attempt >= waits.length) throw err;
+      console.log(`  the upload could not connect (try ${attempt + 1} of ${waits.length + 1}); trying again in ${waits[attempt] / 1000} s`);
+      await sleep(waits[attempt]);
+    }
+  }
+}
+
 async function deploy(api, request) {
   const domain = request.domain;
   if (!domain) throw new Error('The request needs "domain".');
@@ -417,7 +436,7 @@ async function deploy(api, request) {
   let state = "";
   try {
     console.log("\n▶ Upload and build");
-    const started = await api.call("hosting_deploy", { domain, path: appDir, type: "nodejs", appType: "next", nodeVersion: request.nodeVersion ?? 22, buildScript: "build", outputDirectory: ".next" }, 20 * 60_000);
+    const started = await uploadAndStart(() => api.call("hosting_deploy", { domain, path: appDir, type: "nodejs", appType: "next", nodeVersion: request.nodeVersion ?? 22, buildScript: "build", outputDirectory: ".next" }, 20 * 60_000));
     const buildUuid = find(started, "buildUuid") ?? find(started, "build_uuid") ?? find(started, "uuid");
     console.log(`  build ${show(buildUuid)} started`);
     state = await followBuild(api, domain, buildUuid);
