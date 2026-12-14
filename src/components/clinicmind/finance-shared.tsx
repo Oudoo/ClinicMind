@@ -103,6 +103,12 @@ export interface PaymentItem {
   takenBy?: string | null;
   /** Taken back by the owner: kept in the log, struck through, and counted nowhere. */
   voided?: boolean;
+  /** Someone else's money (the head of the family) put towards this patient's invoice: their name. The amount is what went towards it. */
+  paidBy?: string | null;
+  /** The invoice a family payment went towards. */
+  invoiceNumber?: string | null;
+  /** Of this payment, what went towards family members' invoices rather than the patient's own account. */
+  forOthers?: { name: string; invoiceNumber: string | null; amount: number }[];
 }
 
 /** One of the patient's invoices, as their finance card lists it. */

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { PaymentKind, PaymentMethod, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db, notDeleted } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -271,4 +271,66 @@ export async function voidPayment(tenantId: string, id: string, rawInput: unknow
     after: { kind: before.kind, amount: before.amount, deletedAt: now.toISOString(), reason: input.reason },
   });
   return after;
+}
+
+/** One family payment as a patient's payment log shows it. */
+export interface FamilyPayment {
+  /** The allocation: the part of the payment that crossed from one account to the other. */
+  id: string;
+  paymentId: string;
+  amount: number;
+  kind: PaymentKind;
+  method: PaymentMethod;
+  paidAt: Date;
+  receiptNumber: string | null;
+  reference: string | null;
+  createdById: string | null;
+  imported: boolean;
+  payerId: string;
+  payerName: string;
+  payeeName: string;
+  invoiceNumber: string | null;
+}
+
+/**
+ * Money that crossed between a patient's account and their family's: what others (the head)
+ * paid on this patient's invoices, and what this patient's money paid on others'. The ledger
+ * counts both; the payment log shows them so its total is the account's.
+ */
+export async function familyPayments(tenantId: string, patientId: string): Promise<{ byOthers: FamilyPayment[]; forOthers: FamilyPayment[] }> {
+  const rows = await db.paymentAllocation.findMany({
+    where: {
+      tenantId,
+      payment: { deletedAt: null },
+      OR: [
+        { invoice: { patientId }, payment: { patientId: { not: patientId } } },
+        { payment: { patientId }, invoice: { patientId: { not: patientId } } },
+      ],
+    },
+    orderBy: [{ payment: { paidAt: "desc" } }, { createdAt: "desc" }],
+    take: 200,
+    select: {
+      id: true,
+      amount: true,
+      payment: { select: { id: true, kind: true, method: true, paidAt: true, receiptNumber: true, reference: true, createdById: true, importBatchId: true, patientId: true, patient: { select: { fullName: true } } } },
+      invoice: { select: { number: true, patientId: true, patient: { select: { fullName: true } } } },
+    },
+  });
+  const shaped = rows.map((r) => ({
+    id: r.id,
+    paymentId: r.payment.id,
+    amount: r.amount,
+    kind: r.payment.kind,
+    method: r.payment.method,
+    paidAt: r.payment.paidAt,
+    receiptNumber: r.payment.receiptNumber,
+    reference: r.payment.reference,
+    createdById: r.payment.createdById,
+    imported: Boolean(r.payment.importBatchId),
+    payerId: r.payment.patientId,
+    payerName: r.payment.patient.fullName,
+    payeeName: r.invoice.patient.fullName,
+    invoiceNumber: r.invoice.number,
+  }));
+  return { byOthers: shaped.filter((r) => r.payerId !== patientId), forOthers: shaped.filter((r) => r.payerId === patientId) };
 }

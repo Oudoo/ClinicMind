@@ -40,10 +40,12 @@ const INVOICE_LABEL: Record<string, string> = { DRAFT: "Draft", ISSUED: "Issued"
 const INVOICE_TONE: Record<string, "default" | "warning" | "accent" | "success" | "danger"> = { DRAFT: "default", ISSUED: "warning", PART_PAID: "accent", PAID: "success", CANCELLED: "danger" };
 
 /**
- * The patient's money, in two tabs that share one account: "Procedures" is the work
- * (treatment, date, doctor, price, status, balance) and "Payments" is the money
- * (invoices, then the log of every payment: when, receipt, kind, how, what for, how
- * much, who took it; a voided one stays in the log, struck through). Each shows the
+ * Two tabs of the patient's page. "Procedures" is the work and nothing else: treatment,
+ * date, doctor, sessions, status and price; no payment, balance or "take" button. "Payments"
+ * is the money: what was billed, received and is owed, the log of every payment (when,
+ * receipt, kind, how, what for, who took it, how much; a voided one stays, struck through;
+ * what the family paid on this patient's invoices is a row too, so the log adds up to
+ * "Received"), then the invoices. Each shows the
  * actions the role may take: record a procedure, start a course and cancel
  * (patients:write), mark a session done or sign (clinicians), record a payment (front
  * desk, nurse, owner), void a payment (owner).
@@ -81,7 +83,7 @@ export function FinancePatientPanel({
   /** Paid ahead, not yet put towards an invoice. */
   credit?: number | null;
   /** The account as the ledger has it (for the roles that see payments): what was billed, received, and the balance. */
-  account?: { billed: number; received: number; balance: number; claimed?: number } | null;
+  account?: { billed: number; received: number; balance: number; claimed?: number; writtenOff?: number; paidOwn?: number; paidByOthers?: number; paidForOthers?: number } | null;
   /** The largest discount the user's role may give (a percentage of the price). */
   discountLimit?: number;
   treatments: TreatmentOption[];
@@ -145,14 +147,16 @@ export function FinancePatientPanel({
 
   const shownProcedures = allProcedures ? procedures : procedures.slice(0, SHOWN);
   const money = section === "payments";
+  // The figures beside Billed, Received and Balance: what insurers were asked for, what was written off.
+  const extraFigures = (account?.claimed ? 1 : 0) + (account?.writtenOff ? 1 : 0);
 
   return (
     <Card id="money" className="scroll-mt-20 space-y-4">
       <SectionTitle
         title={money ? "Payments" : "Procedures"}
-        description={money ? "Every payment taken, the invoices and what is still owed." : "What was done, what it cost and what is still owed."}
+        description={money ? "What was billed, every payment received and what is still owed." : "What was done, by whom and when. Payments are on the Payments tab."}
         action={
-          owing > 0 && canPay ? (
+          !money ? null : owing > 0 && canPay ? (
             <Button size="sm" variant="success" onClick={() => setDialog({ kind: "payment", amount: owing })}>
               <Receipt className="h-4 w-4" aria-hidden="true" />
               Take {formatNumber(owing)} EGP
@@ -166,13 +170,14 @@ export function FinancePatientPanel({
           ) : null
         }
       />
-      <dl className={cn("grid gap-2 rounded-lg bg-muted/60 p-3 text-center", account?.claimed ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")}>
+      {money ? (
+      <dl className={cn("grid gap-2 rounded-lg bg-muted/60 p-3 text-center", extraFigures === 2 ? "grid-cols-2 sm:grid-cols-5" : extraFigures === 1 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")} data-testid="account-figures">
         <div>
           <dt className="data-label">Billed</dt>
           <dd className="text-sm tabular-nums">{formatNumber(billed)}</dd>
         </div>
         <div>
-          <dt className="data-label" title="Everything received for this patient, consultation fees and deposits included, net of refunds (and what family paid for them)">Received</dt>
+          <dt className="data-label" title="Every payment in the log below, consultation fees and deposits included, less refunds">Received</dt>
           <dd className="text-sm tabular-nums">{paid === null ? "—" : formatNumber(paid)}</dd>
         </div>
         {account?.claimed ? (
@@ -181,13 +186,20 @@ export function FinancePatientPanel({
             <dd className="text-sm tabular-nums">{formatNumber(account.claimed)}</dd>
           </div>
         ) : null}
+        {account?.writtenOff ? (
+          <div>
+            <dt className="data-label" title="Written off by the owner: owed no more, and not received">Written off</dt>
+            <dd className="text-sm tabular-nums">{formatNumber(account.writtenOff)}</dd>
+          </div>
+        ) : null}
         <div>
           <dt className="data-label">Balance</dt>
           <dd className={owing > 0 ? "text-sm tabular-nums text-warning" : owing < 0 ? "text-sm tabular-nums text-accent" : "text-sm tabular-nums"}>{formatNumber(owing)}</dd>
         </div>
       </dl>
+      ) : null}
 
-      {canRecordProcedure || canPay ? (
+      {(canRecordProcedure && !money) || (canPay && money) ? (
         <div className="flex flex-wrap gap-2">
           {canRecordProcedure && !money ? (
             <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "procedure" })}>
@@ -195,7 +207,7 @@ export function FinancePatientPanel({
               Record a procedure
             </Button>
           ) : null}
-          {canPay ? (
+          {canPay && money ? (
             <Button size="sm" variant={owing > 0 ? "success-outline" : "success"} onClick={() => setDialog({ kind: "payment" })}>
               <Receipt className="h-4 w-4" aria-hidden="true" />
               {owing > 0 ? "Take another amount" : "Take a payment"}
@@ -210,7 +222,7 @@ export function FinancePatientPanel({
           {money && canPay && !invoicesOff && billable && billable.count > 0 ? <CreateInvoiceButton patientId={patient.id} count={billable.count} total={billable.total} /> : null}
         </div>
       ) : null}
-      {credit && credit > 0 ? (
+      {money && credit && credit > 0 ? (
         <p className="text-xs text-muted-foreground">
           <span className="font-medium text-foreground">{formatNumber(credit)} EGP paid ahead</span>: held as credit, it goes towards the next invoice.
         </p>
@@ -248,44 +260,24 @@ export function FinancePatientPanel({
                           {p.status === "PLANNED"
                             ? `${p.stages} sessions, each charged as it is done`
                             : p.stagesDone
-                              ? `${p.stagesDone} of ${p.stages} sessions done · ${formatNumber(p.charged)} of ${formatNumber(net)} EGP charged`
+                              ? `${p.stagesDone} of ${p.stages} sessions done`
                               : `Started ${p.startedAt ? date(p.startedAt) : ""} · no session done yet`}
                         </p>
                       ) : null}
                       {p.zeroChargeReason ? <p className="mt-0.5 text-xs text-muted-foreground">No charge: {p.zeroChargeReason}</p> : null}
                     </div>
                     <div className="shrink-0 text-right">
+                      <div className="data-label">Price</div>
                       <div className="text-sm tabular-nums">{formatNumber(net)} EGP</div>
                       {p.discount ? <div className="tabular-nums text-xs text-muted-foreground">−{formatNumber(p.discount)} discount</div> : null}
                     </div>
                   </div>
-                  {p.status !== "CANCELLED" ? (
-                    <p className="mt-1 text-xs">
-                      {p.status === "STARTED" ? (
-                        p.balance > 0 ? (
-                          <span className="text-warning">Due {formatNumber(p.balance)} EGP for the sessions done</span>
-                        ) : p.balance < 0 ? (
-                          <span className="text-muted-foreground">Paid ahead by {formatNumber(-p.balance)} EGP</span>
-                        ) : (
-                          <span className="text-success">Paid up to date</span>
-                        )
-                      ) : p.balance > 0 ? (
-                        <span className="text-warning">Balance {formatNumber(p.balance)} EGP</span>
-                      ) : p.balance < 0 ? (
-                        <span className="text-muted-foreground">Overpaid by {formatNumber(-p.balance)} EGP</span>
-                      ) : (
-                        <span className="text-success">Paid in full</span>
-                      )}
-                      {p.paid ? <span className="text-muted-foreground"> · {formatNumber(p.paid)} EGP received</span> : null}
-                    </p>
-                  ) : p.cancelReason ? (
-                    <p className="mt-1 text-xs text-muted-foreground">Cancelled: {p.cancelReason}</p>
-                  ) : null}
+                  {p.status === "CANCELLED" && p.cancelReason ? <p className="mt-1 text-xs text-muted-foreground">Cancelled: {p.cancelReason}</p> : null}
                   {p.notes ? <p className="mt-1 text-xs text-muted-foreground">{p.notes}</p> : null}
                   {p.costs ? (
                     <ProcedureCosts procedureId={p.id} label={label} materials={p.materials ?? 0} costs={p.costs} timezone={timezone} canAdd={canPay && p.status !== "CANCELLED"} canVoid={canVoid} />
                   ) : null}
-                  {p.status !== "CANCELLED" && (canSign || canRecordProcedure || canPay) ? (
+                  {p.status !== "CANCELLED" && (canSign || canRecordProcedure) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {p.status === "PLANNED" && p.stages > 1 && canRecordProcedure ? <ProcedureStartButton procedureId={p.id} label={label} stages={p.stages} timezone={timezone} /> : null}
                       {p.status === "PLANNED" && p.stages === 1 && canSign ? <ProcedureSignButton procedureId={p.id} label={label} /> : null}
@@ -301,11 +293,6 @@ export function FinancePatientPanel({
                           />
                           {p.stages - p.stagesDone > 1 ? <ProcedureSignButton procedureId={p.id} label={label} left={{ sessions: p.stages - p.stagesDone, amount: net - p.charged }} /> : null}
                         </>
-                      ) : null}
-                      {canPay && p.balance > 0 ? (
-                        <Button size="sm" variant="success-outline" onClick={() => setDialog({ kind: "payment", procedureId: p.id, amount: p.balance })}>
-                          Pay balance
-                        </Button>
                       ) : null}
                       {(p.status === "PLANNED" || p.status === "STARTED") && canRecordProcedure ? <ProcedureCancelButton procedureId={p.id} label={label} /> : null}
                     </div>
@@ -358,26 +345,61 @@ export function FinancePatientPanel({
                         <TD>
                           <span className="flex flex-wrap items-center gap-1">
                             <Badge tone={p.voided ? "default" : KIND_TONE[p.kind]}>{KIND_LABELS[p.kind]}</Badge>
+                            {p.paidBy ? <Badge tone="accent">Paid by {p.paidBy}</Badge> : null}
                             {p.voided ? <Badge tone="danger">Voided</Badge> : null}
                             {p.imported ? <Badge>POS import</Badge> : null}
                           </span>
                         </TD>
                         <TD className="whitespace-nowrap">{METHOD_LABELS[p.method]}</TD>
                         <TD className="min-w-[10rem]">
-                          {p.procedureLabel ?? <span className="text-muted-foreground">On account</span>}
+                          {p.paidBy ? <span>Invoice <span className="font-mono text-xs">{p.invoiceNumber ?? ""}</span></span> : (p.procedureLabel ?? <span className="text-muted-foreground">On account</span>)}
                           {p.note ? <span className="block text-xs text-muted-foreground">{p.note}</span> : null}
+                          {(p.forOthers ?? []).map((f) => (
+                            <span key={`${f.name}:${f.invoiceNumber}`} className="block text-xs text-muted-foreground">
+                              {formatNumber(f.amount)} of it paid {f.name}&apos;s invoice <span className="font-mono">{f.invoiceNumber ?? ""}</span>
+                            </span>
+                          ))}
                         </TD>
                         <TD className="whitespace-nowrap">{p.takenBy ?? <span className="text-muted-foreground">Not recorded</span>}</TD>
                         <TD className={cn("whitespace-nowrap text-right tabular-nums", p.voided ? "line-through" : amount < 0 ? "text-danger" : "font-medium")}>
                           {amount < 0 ? "−" : ""}
                           {formatNumber(Math.abs(amount))}
                         </TD>
-                        {canVoid ? <TD>{p.voided ? null : <PaymentVoidButton paymentId={p.id} label={`${KIND_LABELS[p.kind]} of ${formatNumber(p.amount)} EGP on ${date(p.paidAt)}`} />}</TD> : null}
+                        {canVoid ? <TD>{p.voided || p.paidBy ? null : <PaymentVoidButton paymentId={p.id} label={`${KIND_LABELS[p.kind]} of ${formatNumber(p.amount)} EGP on ${date(p.paidAt)}`} />}</TD> : null}
                       </TR>
                     );
                   })}
                 </TBody>
               </Table>
+              {/* The log adds up to "Received" above: said here in so many numbers. */}
+              {account ? (
+                <dl className="space-y-1 border-t border-border bg-muted/40 px-3 py-2.5 text-sm" data-testid="payment-log-total">
+                  {account.paidByOthers || account.paidForOthers ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
+                        <dt>Paid by {patient.fullName}</dt>
+                        <dd className="tabular-nums">{formatNumber(account.paidOwn ?? 0)}</dd>
+                      </div>
+                      {account.paidByOthers ? (
+                        <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
+                          <dt>Paid by family on {patient.fullName}&apos;s invoices</dt>
+                          <dd className="tabular-nums">+{formatNumber(account.paidByOthers)}</dd>
+                        </div>
+                      ) : null}
+                      {account.paidForOthers ? (
+                        <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
+                          <dt>Of it, paid on family members&apos; invoices</dt>
+                          <dd className="tabular-nums">−{formatNumber(account.paidForOthers)}</dd>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <div className="flex items-baseline justify-between gap-3 font-medium">
+                    <dt>Total received (EGP)</dt>
+                    <dd className="tabular-nums">{formatNumber(account.received)}</dd>
+                  </div>
+                </dl>
+              ) : null}
             </div>
           ) : (
             <EmptyState title="No payments yet" hint={canPay ? "Record a deposit, a payment or the consultation fee." : "Payments appear once recorded."} />

@@ -1,3 +1,4 @@
+import { INSTANCE } from "@/lib/instance";
 import { NextResponse } from "next/server";
 import { db, rlsStatus } from "@/lib/db";
 import { usingDevSecrets } from "@/lib/env";
@@ -36,6 +37,7 @@ export async function GET(req: Request) {
       dbLatencyMs,
       rowLevelSecurity,
       uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+      instance: INSTANCE,
       devSecrets: usingDevSecrets,
       ai: aiStatus(),
       ...seenFrom(req),

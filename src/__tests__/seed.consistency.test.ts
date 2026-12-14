@@ -263,8 +263,28 @@ describe("the seeded demo database (when DATABASE_URL points at one)", () => {
     for (const p of patients) {
       const position = await db.$transaction((tx) => accountPosition(tx, tenantId, [p]));
       if (position.balance !== position.dueOnInvoices + position.notInvoiced - position.credit || position.credit < 0) wrong.push(`${p.fullName}: ${JSON.stringify(position)}`);
+      // What the Payments tab prints: billed, less what was received, claimed and written off, is the balance,
+      // and "received" is the patient's own payments with the family's either way.
+      if (position.billed - position.received - position.claimed - position.writtenOff !== position.balance) wrong.push(`${p.fullName}: billed less received is not the balance ${JSON.stringify(position)}`);
+      if (position.received !== position.paidOwn + position.paidByOthers - position.paidForOthers) wrong.push(`${p.fullName}: received ${JSON.stringify(position)}`);
     }
     expect(wrong).toEqual([]);
+    // Money taken for a procedure is on the invoice that bills it: what the payment log says it was for, the invoices say too.
+    const tagged = await db.paymentAllocation.findMany({
+      where: { tenantId, payment: { deletedAt: null, procedureId: { not: null } } },
+      select: { payment: { select: { receiptNumber: true, procedureId: true, paidAt: true } }, invoice: { select: { number: true, issuedAt: true, lines: { select: { charge: { select: { procedureId: true } } } } } } },
+    });
+    const elsewhere: string[] = [];
+    for (const t of tagged) {
+      if (t.invoice.lines.some((l) => l.charge.procedureId === t.payment.procedureId)) continue;
+      // Allowed only when the procedure's own invoice was paid in full, or was not issued yet when the money came in.
+      const own = await db.invoice.findFirst({
+        where: { tenantId, status: { in: ["ISSUED", "PART_PAID", "PAID"] }, lines: { some: { charge: { procedureId: t.payment.procedureId } } } },
+        select: { number: true, status: true, issuedAt: true },
+      });
+      if (own && own.status !== "PAID" && own.issuedAt && own.issuedAt <= t.payment.paidAt) elsewhere.push(`${t.payment.receiptNumber} is on ${t.invoice.number}, not on ${own.number}`);
+    }
+    expect(elsewhere).toEqual([]);
     // Every invoice's status says what was settled on it: the money allocated to it, what was written off and what its claims settle.
     const invoices = await db.invoice.findMany({
       where: { tenantId, status: { in: ["ISSUED", "PART_PAID", "PAID"] } },

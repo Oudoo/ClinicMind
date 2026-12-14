@@ -38,7 +38,7 @@ import { PatientAppointments, type PatientBookingRow } from "@/components/clinic
 import { lastChangesOf } from "@/modules/appointments/history";
 import { readHiddenModules } from "@/modules/clinic-modules/service";
 import { BalanceChip } from "@/components/clinicmind/patient-balance";
-import { canSeeAccounts, patientBalances } from "@/modules/finance/ledger";
+import { accountPosition, canSeeAccounts, patientBalances } from "@/modules/finance/ledger";
 import { getHousehold } from "@/modules/finance/household";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import { LIVE_STATUSES, STATUS_LABEL } from "@/modules/appointments/transitions";
@@ -116,14 +116,15 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const timezone = await getTenantTimezone(ctx.tenantId);
   // Every booking of the patient, newest first, for the summary cards and the Appointments tab.
   const now = new Date();
-  const [bookings, paidByKind] = await Promise.all([
+  const [bookings, position] = await Promise.all([
     db.appointment.findMany({
       where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null },
       orderBy: { startsAt: "desc" },
       take: 300,
       select: { id: true, startsAt: true, endsAt: true, status: true, kind: true, reason: true, room: true, doctorId: true, cancelReason: true, createdById: true, createdAt: true, statusChangedAt: true },
     }),
-    seesAccounts ? db.payment.groupBy({ by: ["kind"], where: { tenantId: ctx.tenantId, patientId: patient.id, deletedAt: null }, _sum: { amount: true } }) : Promise.resolve([]),
+    // The same figure as "Received" on the Payments tab: the patient's payments and what family paid for them.
+    seesAccounts ? db.$transaction((tx) => accountPosition(tx, ctx.tenantId, [{ id: patient.id, fullName: patient.fullName }])) : Promise.resolve(null),
   ]);
   // The doctors of the bookings and the people who made them, named in one read; who changed each last, from the audit log.
   const staffIds = [...new Set(bookings.flatMap((b) => [b.doctorId, b.createdById]).filter((d): d is string => Boolean(d)))];
@@ -164,7 +165,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           : null,
     };
   });
-  const totalPaid = paidByKind.reduce((sum, p) => sum + (p.kind === "REFUND" ? -(p._sum.amount ?? 0) : (p._sum.amount ?? 0)), 0);
+  const totalPaid = position?.received ?? 0;
   const dayOf = (d: Date) => formatDateInTz(d, timezone, { day: "2-digit", month: "short", year: "numeric" });
   // The bookings ahead are on the "Next appointment" card; this list is only for what it cannot show
   // (more than four, or a booking that is not live, such as a waitlisted one).
@@ -299,7 +300,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </div>
         {seesAccounts ? (
           <div className="rounded-lg border border-accent/25 bg-accent-muted px-4 py-3">
-            <dt className="text-sm text-muted-foreground">Total payments</dt>
+            <dt className="text-sm text-muted-foreground" title="Everything received on this patient's account, less refunds: the total of the payment log">Total payments</dt>
             <dd className="mt-1 text-xl font-medium tabular-nums">{formatNumber(totalPaid)} EGP</dd>
           </div>
         ) : null}

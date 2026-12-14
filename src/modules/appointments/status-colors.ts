@@ -48,6 +48,15 @@ export function visualStatus(appointment: { status: AppointmentStatus; startsAt:
   return now.getTime() - start > LATE_AFTER_MINUTES * 60_000 ? "DELAYED" : appointment.status;
 }
 
+/**
+ * A booking's status in words, as a block or a row prints it: its own status, and for one whose
+ * time has passed with nobody checked in, that it is late too ("Confirmed · late"). The colour
+ * says "delayed"; the words keep the status itself, so a change to it is seen where it was made.
+ */
+export function statusWords(appointment: { status: AppointmentStatus; startsAt: string | Date }, now: Date): string {
+  return visualStatus(appointment, now) === "DELAYED" ? `${STATUS_LABEL[appointment.status]} · late` : STATUS_LABEL[appointment.status];
+}
+
 /** The chip that says what a visit is for, on a coloured block: one tint per kind of visit. */
 export const KIND_CHIP: Record<AppointmentKind, string> = {
   CONSULTATION: "bg-sky-100 text-sky-950",

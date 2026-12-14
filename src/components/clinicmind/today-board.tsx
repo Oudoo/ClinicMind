@@ -13,7 +13,7 @@ import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentDTO } from "@/modules/appointments/dto";
 import { RANGE_LABEL, RANGE_PRESETS, type RangePreset } from "@/modules/appointments/date-range";
 import { clinicDayLabel, nextStep } from "@/modules/appointments/rules";
-import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
+import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, statusWords, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
 import { STATUS_LABEL, transitionLabel, type AppointmentStatus } from "@/modules/appointments/transitions";
 import { balanceWords } from "@/modules/finance/ledger-copy";
 import { describeApiError, staffLabel, type StaffOption } from "./appointment-shared";
@@ -282,7 +282,7 @@ function Board({ appointments, timezone, now: renderedAt, canWrite, range, docto
                         </span>
                         <span className="whitespace-nowrap text-sm font-medium tabular-nums">
                           {formatTimeInTz(new Date(a.startsAt), timezone)} – {formatTimeInTz(new Date(a.endsAt), timezone)}
-                          <span className="ml-1.5 rounded bg-black/25 px-1.5 py-px text-xs font-medium">{VISUAL_LABEL[status]}</span>
+                          <span className="ml-1.5 rounded bg-black/25 px-1.5 py-px text-xs font-medium">{statusWords(a, now)}</span>
                         </span>
                       </div>
                       </div>

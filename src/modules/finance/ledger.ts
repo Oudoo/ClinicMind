@@ -242,8 +242,20 @@ export interface AccountPosition {
   balance: number;
   /** Charges and consultation fees. */
   billed: number;
-  /** Paid towards them (and written off): billed − balance − claimed. */
+  /**
+   * Money received on this account, net of refunds: what the patient paid themselves (`paidOwn`),
+   * plus what family paid on their invoices (`paidByOthers`), less what they paid on family
+   * members' invoices (`paidForOthers`). Billed − received − claimed − written off = balance.
+   */
   received: number;
+  /** Every payment the patient made (consultation fees, deposits and payments), less refunds. */
+  paidOwn: number;
+  /** What others (the head of the family) paid on this account's invoices. */
+  paidByOthers: number;
+  /** What this account's money paid on others' invoices (a head paying for the family). */
+  paidForOthers: number;
+  /** Written off by the owner: owed no more, and never received. */
+  writtenOff: number;
   /** Asked of insurers and companies (their claims, less what they refused). */
   claimed: number;
   dueOnInvoices: number;
@@ -308,10 +320,13 @@ export async function nextWithBalances(tenantId: string, role: UserRole, next: N
 export async function accountPosition(tx: Tx, tenantId: string, subjects: Subject[]): Promise<AccountPosition> {
   const ids = subjects.map((s) => s.id);
   const name = new Map(subjects.map((s) => [s.id, s.fullName]));
-  const [balances, charged, fees, notInvoiced, invoices, credits, claims] = await Promise.all([
+  const [balances, charged, fees, money, transfers, writeOffs, notInvoiced, invoices, credits, claims] = await Promise.all([
     patientBalances(tx, tenantId, ids),
     tx.charge.aggregate({ where: { tenantId, patientId: { in: ids } }, _sum: { amount: true } }),
     tx.payment.aggregate({ where: { tenantId, patientId: { in: ids }, deletedAt: null, kind: "CONSULTATION_FEE" }, _sum: { amount: true } }),
+    tx.payment.groupBy({ by: ["kind"], where: { tenantId, patientId: { in: ids }, deletedAt: null }, _sum: { amount: true } }),
+    transfersOf(tx, tenantId, ids),
+    tx.writeOff.aggregate({ where: { tenantId, patientId: { in: ids }, voidedAt: null }, _sum: { amount: true } }),
     tx.charge.aggregate({ where: { tenantId, patientId: { in: ids }, invoiceLines: { none: { invoice: { status: { in: [...BILLED] } } } } }, _sum: { amount: true } }),
     tx.invoice.findMany({
       where: { tenantId, patientId: { in: ids }, status: { in: [...OPEN_INVOICE_STATUSES] } },
@@ -339,10 +354,19 @@ export async function accountPosition(tx: Tx, tenantId: string, subjects: Subjec
     const claimed = claimedOn(i.claims);
     return { id: i.id, number: i.number, patientId: i.patientId, patientName: name.get(i.patientId) ?? "", issuedAt: i.issuedAt?.toISOString() ?? null, total: i.total, paid, writtenOff, claimed, due: Math.max(0, i.total - paid - writtenOff - claimed) };
   });
+  // Money, counted from the payments themselves: a write-off settles a debt without any coming in.
+  const paidOwn = money.reduce((s, m) => s + (m.kind === "REFUND" ? -(m._sum.amount ?? 0) : (m._sum.amount ?? 0)), 0);
+  const inside = new Set(ids);
+  const paidByOthers = transfers.filter((t) => inside.has(t.payeeId) && !inside.has(t.payerId)).reduce((s, t) => s + t.amount, 0);
+  const paidForOthers = transfers.filter((t) => inside.has(t.payerId) && !inside.has(t.payeeId)).reduce((s, t) => s + t.amount, 0);
   return {
     balance,
     billed,
-    received: billed - balance - claimed,
+    received: paidOwn + paidByOthers - paidForOthers,
+    paidOwn,
+    paidByOthers,
+    paidForOthers,
+    writtenOff: writeOffs._sum.amount ?? 0,
     claimed,
     dueOnInvoices: openInvoices.reduce((s, i) => s + i.due, 0),
     notInvoiced: notInvoiced._sum.amount ?? 0,

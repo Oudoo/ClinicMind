@@ -16,7 +16,7 @@ import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/
 import { cn } from "@/lib/utils";
 import type { AppointmentDTO, WaitingEntryDTO } from "@/modules/appointments/dto";
 import { availableTransitions, isClosedDay } from "@/modules/appointments/rules";
-import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
+import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, statusWords, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
 import { isReschedulable, STATUS_LABEL, transitionLabel, type AppointmentStatus, type WorkingHours } from "@/modules/appointments/transitions";
 import { AppointmentDayGrid, type GridColumn } from "./appointment-day-grid";
 import { AppointmentStatusBadge } from "./appointment-status";
@@ -427,8 +427,8 @@ function Calendar({
                           key={a.id}
                           type="button"
                           onClick={() => setDetailId(a.id)}
-                          aria-label={`${formatTimeInTz(new Date(a.startsAt), timezone)} ${a.patient.fullName}, ${VISUAL_LABEL[status]}`}
-                          title={[VISUAL_LABEL[status], visitType(a), a.doctor?.fullName].filter(Boolean).join(" · ")}
+                          aria-label={`${formatTimeInTz(new Date(a.startsAt), timezone)} ${a.patient.fullName}, ${statusWords(a, now)}`}
+                          title={[statusWords(a, now), visitType(a), a.doctor?.fullName].filter(Boolean).join(" · ")}
                           className={cn("block w-full rounded-md px-2 py-1.5 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground", STATUS_FILL[status], pendingId === a.id && "opacity-60")}
                         >
                           <span className="block text-xs tabular-nums text-white/90">
@@ -438,6 +438,10 @@ function Calendar({
                           <span className="block truncate text-sm font-medium">{a.patient.fullName}</span>
                           <span className="block truncate text-xs text-white/90" dir="auto">
                             {visitType(a)}
+                          </span>
+                          {/* The status in words: two shades of one colour are not told apart at a glance. */}
+                          <span className="mt-1 inline-block max-w-full truncate rounded bg-black/25 px-1.5 py-px text-[0.6875rem] font-medium leading-4" data-testid="block-status">
+                            {statusWords(a, now)}
                           </span>
                         </button>
                       );
@@ -619,6 +623,8 @@ function Calendar({
           }}
           onDone={(status) => {
             toast({ title: `${statusTarget.patient.fullName} · ${STATUS_LABEL[status]}`, tone: "success" });
+            // Back to the booking it was opened from, which now reads the new status.
+            setDetailId(statusTarget.id);
             setStatusTarget(null);
             router.refresh();
           }}
@@ -756,9 +762,14 @@ function BookingPanel({
   ];
   return (
     <div className="space-y-4">
-      <p className={cn("inline-flex h-7 items-center gap-2 rounded-md px-2.5 text-sm font-medium", STATUS_FILL[status])}>
-        <span className={cn("h-2 w-2 rounded-full bg-white/80")} aria-hidden="true" />
-        {status === "SCHEDULED" && a.confirmationRequestedAt ? "Awaiting patient" : VISUAL_LABEL[status]}
+      <p className="flex flex-wrap items-center gap-2" data-testid="booking-status">
+        <span className={cn("inline-flex h-7 items-center gap-2 rounded-md px-2.5 text-sm font-medium", STATUS_FILL[status])}>
+          <span className={cn("h-2 w-2 rounded-full bg-white/80")} aria-hidden="true" />
+          {STATUS_LABEL[a.status]}
+        </span>
+        {/* What the colour adds to the status: the time has passed, or the patient was asked and has not answered. */}
+        {status === "DELAYED" ? <span className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-sm font-medium">Late: the time has passed</span> : null}
+        {status === "SCHEDULED" && a.confirmationRequestedAt ? <span className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-sm font-medium">Awaiting the patient&apos;s reply</span> : null}
       </p>
       <dl className="divide-y divide-border border-y border-border">
         {facts.map(([label, value]) => (

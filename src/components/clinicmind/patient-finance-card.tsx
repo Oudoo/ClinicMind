@@ -3,7 +3,7 @@ import type { UserRole } from "@prisma/client";
 import { can } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { getTenantTimezone } from "@/modules/appointments/service";
-import { listPayments } from "@/modules/finance/payments";
+import { familyPayments, listPayments } from "@/modules/finance/payments";
 import { listProcedures } from "@/modules/finance/procedures";
 import { listReportDoctors } from "@/modules/reporting/service";
 import { listTreatments } from "@/modules/treatments/service";
@@ -50,12 +50,14 @@ const loadFinance = cache(async (tenantId: string, role: UserRole, patientId: st
   const seesPayments = can(role, "payments:write") || can(role, "finance:read");
   const canPay = canWrite && can(role, "payments:write");
   const canRecordProcedure = canWrite;
-  const [patient, timezone, procedures, payments, treatments, doctors, prices, invoices, billable, position, discountLimit] = await Promise.all([
+  const [patient, timezone, procedures, payments, family, treatments, doctors, prices, invoices, billable, position, discountLimit] = await Promise.all([
     db.patient.findFirst({ where: { id: patientId, tenantId }, select: { id: true, fullName: true } }),
     getTenantTimezone(tenantId),
     listProcedures(tenantId, { patientId, page: 1, pageSize: 100 }),
     // The log keeps what was taken back too, marked as such.
     seesPayments ? listPayments(tenantId, { patientId, includeVoided: true, page: 1, pageSize: 100 }) : Promise.resolve(null),
+    // Money that crossed between this account and the family's: the log shows it, so its total is the account's.
+    seesPayments ? familyPayments(tenantId, patientId) : Promise.resolve(null),
     canRecordProcedure ? listTreatments(tenantId) : Promise.resolve([]),
     canRecordProcedure ? listReportDoctors(tenantId) : Promise.resolve([]),
     canRecordProcedure ? listPriceList(tenantId) : Promise.resolve(null),
@@ -91,7 +93,7 @@ const loadFinance = cache(async (tenantId: string, role: UserRole, patientId: st
     quoteNumber: p.quoteItem?.quote.number ?? null,
     ...(costs ? { materials: (p.priceItem?.materialCost ?? 0) * Math.max(1, p.quantity), costs: costs.get(p.id) ?? [] } : {}),
   }));
-  const takerIds = payments ? [...new Set(payments.payments.map((p) => p.createdById).filter((id): id is string => Boolean(id)))] : [];
+  const takerIds = payments ? [...new Set([...payments.payments, ...(family?.byOthers ?? [])].map((p) => p.createdById).filter((id): id is string => Boolean(id)))] : [];
   const takers = new Map((takerIds.length ? await db.user.findMany({ where: { tenantId, id: { in: takerIds } }, select: { id: true, fullName: true, email: true } }) : []).map((u) => [u.id, u.fullName ?? u.email]));
   const paymentItems: PaymentItem[] | null = payments
     ? payments.payments.map((p) => ({
@@ -109,8 +111,29 @@ const loadFinance = cache(async (tenantId: string, role: UserRole, patientId: st
         receiptNumber: p.receiptNumber,
         takenBy: (p.createdById && takers.get(p.createdById)) || null,
         voided: p.deletedAt !== null,
+        forOthers: (family?.forOthers ?? []).filter((f) => f.paymentId === p.id).map((f) => ({ name: f.payeeName, invoiceNumber: f.invoiceNumber, amount: f.amount })),
       }))
     : null;
+  // What the family paid on this patient's invoices: a row each, in with the patient's own by date.
+  const fromFamily: PaymentItem[] = (family?.byOthers ?? []).map((f) => ({
+    id: `family:${f.id}`,
+    patientId,
+    patientName: patient.fullName,
+    kind: f.kind,
+    method: f.method,
+    amount: f.amount,
+    paidAt: f.paidAt.toISOString(),
+    reference: f.reference,
+    note: null,
+    procedureLabel: null,
+    imported: f.imported,
+    receiptNumber: f.receiptNumber,
+    takenBy: (f.createdById && takers.get(f.createdById)) || null,
+    voided: false,
+    paidBy: f.payerName,
+    invoiceNumber: f.invoiceNumber,
+  }));
+  const logItems = paymentItems ? [...paymentItems, ...fromFamily].sort((a, b) => b.paidAt.localeCompare(a.paidAt)) : null;
   const invoiceItems: InvoiceItem[] | null = invoices
     ? invoices.invoices.map((i) => ({ id: i.id, number: i.number, status: i.status, total: i.total, paid: i.paid, writtenOff: i.writtenOff, date: i.issuedAt ?? i.createdAt }))
     : null;
@@ -119,11 +142,13 @@ const loadFinance = cache(async (tenantId: string, role: UserRole, patientId: st
     patient: { id: patient.id, fullName: patient.fullName },
     timezone: timezone,
     procedures: procedureItems,
-    payments: paymentItems,
+    payments: logItems,
     invoices: invoiceItems,
     billable: billable ? { count: billable.charges.length, total: billable.total } : null,
     credit: position ? position.credit : null,
-    account: position ? { billed: position.billed, received: position.received, balance: position.balance, claimed: position.claimed } : null,
+    account: position
+      ? { billed: position.billed, received: position.received, balance: position.balance, claimed: position.claimed, writtenOff: position.writtenOff, paidOwn: position.paidOwn, paidByOthers: position.paidByOthers, paidForOthers: position.paidForOthers }
+      : null,
     discountLimit: discountLimit,
     treatments: treatments.map((t) => ({ id: t.id, key: t.key, name: t.name, priceFrom: t.priceFrom, priceTo: t.priceTo, depositAmount: t.depositAmount, courseSessions: t.courseSessions })),
     priceItems: prices ? toPriceOptions(prices.items) : [],

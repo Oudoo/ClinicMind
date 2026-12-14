@@ -15,14 +15,15 @@ export const MONEY_AND_ADMIN: GuideArticle[] = [
     start: { href: "/dashboard/patients", label: "Patients" },
     steps: [
       { text: "Open the patient's record and go to the Payments tab.", href: "/dashboard/patients" },
-      { text: "Click Take a payment (the green button takes the whole balance), or Pay balance on a procedure's row on the Procedures tab." },
+      { text: "Click Take a payment. The green button takes the whole balance; Take another amount takes part of it." },
       { text: "Set the Kind, Method and Amount (EGP)." },
       { text: "Choose what it pays towards (an invoice, an instalment plan or a procedure) if you want. What is due fills in the amount." },
       { text: "Add a Reference or Note if needed, then click Record payment." },
     ],
     notes: [
       "A payment today needs your own cash drawer shift open, whatever the method. If it isn't, the dialog links to Open the cash drawer.",
-      "With no invoice chosen, the oldest open invoice is paid first.",
+      "A payment taken for a procedure pays the invoice of that procedure first. With nothing chosen, the oldest open invoice is paid first.",
+      "The payment log on the Payments tab adds up to Received. What family paid on the patient's invoices is in it too, marked Paid by.",
       "Only the clinic owner can record a Refund.",
     ],
     access: { anyOf: ["payments:write"], who: TILL },

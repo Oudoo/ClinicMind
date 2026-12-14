@@ -3,6 +3,7 @@ import { EMBED_COOKIE, SESSION_COOKIE } from "@/lib/auth/constants";
 import { clientIp } from "@/lib/auth/request";
 import { countLimit, refundCount, type RateLimitResult } from "@/lib/auth/rate-limit";
 import { getEmbedOrigins } from "@/lib/embed-origins";
+import { INSTANCE } from "@/lib/instance";
 import { hiddenModulesOf, rememberedIdentity, resolveIdentity, type ProxyIdentity } from "@/lib/proxy-identity";
 import { moduleOfPath } from "@/modules/clinic-modules/registry";
 
@@ -215,6 +216,8 @@ function contentSecurityPolicy(frameAncestors: string): string {
 }
 
 function withSecurityHeaders(res: NextResponse, pathname: string, embedFrameAncestors: string | null): NextResponse {
+  // Which of the host's processes of the app answered (see lib/instance).
+  res.headers.set("X-App-Instance", INSTANCE);
   // Patient photos set their own, stricter policy (default-src 'none'; sandbox).
   if (pathname.startsWith("/api/concierge/files/")) {
     res.headers.set("X-Frame-Options", "DENY");

@@ -223,6 +223,22 @@ describe.skipIf(!dbTestsEnabled)("invoice routes", () => {
       expect((await pay({ patientId: other, kind: "PAYMENT", method: "CASH", amount: 100, invoiceId: older })).res.status).toBe(404);
     });
 
+    it("puts money taken for a procedure towards the invoice that bills it, before an older one", async () => {
+      const p = await patient("Paid For This One");
+      await charge(p, 5_000);
+      const older = (await issue((await draft({ patientId: p })).json.invoice.id)).json.invoice.id as string;
+      const procedure = await db.procedure.create({ data: { tenantId: a, patientId: p, treatmentId: acne, performedAt: new Date(), price: 2_000 } });
+      await charge(p, 2_000, { procedureId: procedure.id });
+      const newer = (await issue((await draft({ patientId: p })).json.invoice.id)).json.invoice.id as string;
+      // Taken for the procedure: its own invoice first, what is over goes to the older one.
+      await pay({ patientId: p, kind: "PAYMENT", method: "CASH", amount: 2_300, procedureId: procedure.id });
+      expect((await read(newer)).json.invoice).toMatchObject({ status: "PAID", paid: 2_000, due: 0 });
+      expect((await read(older)).json.invoice).toMatchObject({ status: "PART_PAID", paid: 300, due: 4_700 });
+      // Money for nothing in particular still pays the oldest debt.
+      await pay({ patientId: p, kind: "PAYMENT", method: "CASH", amount: 700 });
+      expect((await read(older)).json.invoice).toMatchObject({ status: "PART_PAID", paid: 1_000, due: 4_000 });
+    });
+
     it("holds a deposit for a procedure until the invoice that bills it", async () => {
       const p = await patient("Deposit Holder");
       const procedure = await db.procedure.create({ data: { tenantId: a, patientId: p, treatmentId: acne, performedAt: new Date(), price: 2_000 } });

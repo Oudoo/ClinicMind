@@ -79,7 +79,9 @@ export function watchResources(page: Page): { read: () => Promise<Map<string, st
     const type = r.request().resourceType();
     if (type !== "script" && type !== "stylesheet") return;
     const path = new URL(r.url()).pathname;
-    const cache = r.headers()["x-hcdn-cache-status"] ?? r.headers()["x-litespeed-cache"] ?? r.headers()["cf-cache-status"] ?? "-";
+    const h = r.headers();
+    // Who sent it: the app process (by its tag) or the web server in front, and how the cache answered.
+    const cache = `${h["x-hcdn-cache-status"] ?? h["x-litespeed-cache"] ?? h["cf-cache-status"] ?? "-"} by:${h["x-app-instance"] ?? h["server"] ?? "?"}`;
     if (r.status() >= 400) trouble.push(`${r.status()} ${path}`);
     pending.push(
       r.body().then(

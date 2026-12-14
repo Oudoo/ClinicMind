@@ -164,14 +164,69 @@ test.describe("signed-in clinic owner", () => {
     await page.getByRole("tab", { name: "Appointments" }).click();
     await expect(page.getByTestId("patient-prev-next")).toContainText("Previous appointment");
     await expect(page.getByTestId("patient-prev-next")).toContainText("Upcoming appointment");
-    await page.getByRole("tab", { name: "Payments" }).click();
-    await expect(page.getByRole("tabpanel")).toContainText("Every payment taken");
+    // Procedures is the work and nothing of the money: no payment, balance or "take" on it.
     await page.getByRole("tab", { name: "Procedures" }).click();
-    await expect(page.getByRole("tabpanel")).toContainText("What was done");
+    const work = page.getByRole("tabpanel");
+    await expect(work).toContainText("What was done");
+    await expect(work.getByRole("listitem").first()).toContainText("Price");
+    await expect(work).not.toContainText(/received|paid in full|balance|billed|pay balance|take \d|take a payment|take another/i);
+    // Payments is the money, and its numbers agree: the log adds up to "Received", which is the header's total,
+    // and billed less received (and what was claimed or written off) is the balance.
+    await page.getByRole("tab", { name: "Payments" }).click();
+    const money = page.getByRole("tabpanel");
+    await expect(money).toContainText("every payment received");
+    const number = (text: string) => Number(text.replace(/[^0-9-]/g, ""));
+    const figures = new Map<string, number>();
+    for (const cell of await money.getByTestId("account-figures").locator("div").all()) figures.set((await cell.locator("dt").innerText()).trim().toLowerCase(), number(await cell.locator("dd").innerText()));
+    const received = figures.get("received")!;
+    expect(figures.get("billed")! - received - (figures.get("claimed") ?? 0) - (figures.get("written off") ?? 0)).toBe(figures.get("balance"));
+    expect(number(await money.getByTestId("payment-log-total").locator("div").last().locator("dd").innerText())).toBe(received);
+    const rows = await money.getByTestId("payment-log").locator("tbody tr").all();
+    let logged = 0;
+    for (const row of rows) {
+      const cells = row.locator("td");
+      if ((await cells.nth(2).innerText()).includes("Voided")) continue;
+      // The amount is the seventh cell; a refund carries a minus sign.
+      const amount = (await cells.nth(6).innerText()).trim();
+      logged += /^[−-]/.test(amount) ? -number(amount.replace("−", "")) : number(amount);
+    }
+    expect(logged).toBe(received);
+    expect(number((await page.getByTestId("patient-summary").locator("div", { hasText: "Total payments" }).last().locator("dd").innerText()))).toBe(received);
 
     await page.goto("/dashboard/settings?tab=modules");
     await expect(page.getByTestId("modules-settings")).toBeVisible();
     await expect(page.getByTestId("modules-group-clinical")).toContainText("Evidence library");
+  });
+
+  test("a status changed on the calendar shows on the booking's block, in words, late or not", async ({ page }) => {
+    test.skip(!OWN_SERVER, "changes a booking: not on a live demo");
+    for (const view of ["week", "day"]) {
+      await page.goto(`/dashboard/appointments?view=${view}`);
+      // A booking still open or confirmed, late ones included: before, a late one read "Delayed" whatever its status.
+      const block = page.locator("button[aria-label]").filter({ has: page.getByTestId("block-status").filter({ hasText: /^(Open|Confirmed)( · late)?$/ }) }).first();
+      if (!(await block.count())) continue;
+      const before = (await block.getByTestId("block-status").innerText()).trim();
+      const label = (await block.getAttribute("aria-label"))!;
+      const [from, to] = before.startsWith("Open") ? ["Open", "Confirmed"] : ["Confirmed", "Open"];
+      const change = async (status: string) => {
+        await page.getByRole("button", { name: "Change status" }).click();
+        await page.getByTestId("status-dialog").getByRole("radio", { name: new RegExp(`^${status}`) }).check();
+        await page.getByTestId("status-dialog").getByRole("button", { name: "Save status" }).click();
+        // Back on the booking, which reads the new status.
+        await expect(page.getByTestId("booking-status")).toContainText(status);
+      };
+      await block.click();
+      await expect(page.getByTestId("booking-status")).toContainText(from);
+      await change(to);
+      await page.keyboard.press("Escape");
+      const after = label.replace(new RegExp(`${from}( · late)?$`), `${to}$1`);
+      await expect(page.locator(`button[aria-label="${after}"]`).first().getByTestId("block-status")).toHaveText(before.replace(from, to));
+      // And back, so the demo clinic is left as it was found.
+      await page.locator(`button[aria-label="${after}"]`).first().click();
+      await change(from);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(`button[aria-label="${label}"]`).first().getByTestId("block-status")).toHaveText(before);
+    }
   });
 
   test("a module switched off is gone: from the menu, by its address, from the guides and from the links to it", async ({ page }) => {

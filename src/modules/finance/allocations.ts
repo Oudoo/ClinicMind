@@ -1,10 +1,12 @@
 import type { Prisma } from "@prisma/client";
 
 /**
- * Allocation: what a patient paid goes towards their issued invoices, oldest
- * first; what is not allocated is the patient's credit. Deposits are held as
- * credit: a deposit taken for a procedure only pays an invoice that bills
- * that procedure. Refunds come off the credit. An invoice's status follows
+ * Allocation: what a patient paid goes towards their issued invoices; what is
+ * not allocated is the patient's credit. Money taken for a procedure pays the
+ * invoice that bills that procedure first, so the payment log ("for hair
+ * transplant") and the invoices agree; the rest goes oldest invoice first.
+ * Deposits are held as credit: a deposit taken for a procedure only pays an
+ * invoice that bills that procedure. Refunds come off the credit. An invoice's status follows
  * what is allocated to it and what the owner wrote off on it (issued,
  * part-paid, paid).
  *
@@ -121,26 +123,36 @@ async function allocateFrom(tx: Tx, tenantId: string, payerId: string, patientId
     select: { id: true, kind: true, amount: true, procedureId: true, allocations: { select: { amount: true } } },
   });
   const left = new Map(payments.map((p) => [p.id, p.amount - total(p.allocations)]));
+  const due = new Map(invoices.map((i) => [i.id, i.total - total(i.allocations) - total(i.writeOffs) - claimedOn(i.claims)]));
+  const billed = new Map(invoices.map((i) => [i.id, new Set(i.lines.map((l) => l.charge.procedureId).filter((id): id is string => Boolean(id)))]));
+  const touched = new Set<string>();
   let allocated = 0;
-  for (const invoice of invoices) {
-    let due = invoice.total - total(invoice.allocations) - total(invoice.writeOffs) - claimedOn(invoice.claims);
-    const billed = new Set(invoice.lines.map((l) => l.charge.procedureId).filter((id): id is string => Boolean(id)));
-    for (const p of payments) {
-      if (due <= 0 || available <= 0) break;
-      // A deposit for a procedure waits for the invoice that bills it.
-      if (p.kind === "DEPOSIT" && p.procedureId && !billed.has(p.procedureId)) continue;
-      const free = left.get(p.id) ?? 0;
-      if (free <= 0) continue;
-      const amount = Math.min(free, due, available);
-      await tx.paymentAllocation.create({ data: { tenantId, paymentId: p.id, invoiceId: invoice.id, amount, createdById: actorId } });
-      left.set(p.id, free - amount);
-      due -= amount;
-      available -= amount;
-      allocated += amount;
+  // Two rounds over the invoices, oldest first: money taken for a procedure to the invoice that
+  // bills it, then whatever is left to whatever is owed.
+  for (const own of [true, false]) {
+    for (const invoice of invoices) {
+      for (const p of payments) {
+        const owed = due.get(invoice.id) ?? 0;
+        if (owed <= 0 || available <= 0) break;
+        const forThis = Boolean(p.procedureId && billed.get(invoice.id)?.has(p.procedureId));
+        if (own && !forThis) continue;
+        // A deposit for a procedure waits for the invoice that bills it.
+        if (p.kind === "DEPOSIT" && p.procedureId && !forThis) continue;
+        const free = left.get(p.id) ?? 0;
+        if (free <= 0) continue;
+        const amount = Math.min(free, owed, available);
+        await tx.paymentAllocation.create({ data: { tenantId, paymentId: p.id, invoiceId: invoice.id, amount, createdById: actorId } });
+        left.set(p.id, free - amount);
+        due.set(invoice.id, owed - amount);
+        touched.add(invoice.id);
+        available -= amount;
+        allocated += amount;
+      }
+      if (available <= 0) break;
     }
-    await refreshInvoiceStatus(tx, tenantId, invoice.id);
     if (available <= 0) break;
   }
+  for (const id of touched) await refreshInvoiceStatus(tx, tenantId, id);
   return allocated;
 }
 
