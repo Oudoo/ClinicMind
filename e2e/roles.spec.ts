@@ -25,7 +25,7 @@ function watch(page: Page): string[] {
  */
 let cleanSignIn: string | null = null;
 let cleanFiles: Map<string, string> | null = null;
-const TELLING_HEADERS = ["server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform"];
+const TELLING_HEADERS = ["x-app-instance", "server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform"];
 
 function describeSignIn(html: string, headers: Record<string, string>): string {
   const sent = TELLING_HEADERS.filter((h) => headers[h]).map((h) => `${h}: ${headers[h]}`).join("; ");
