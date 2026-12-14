@@ -1,1 +1,1 @@
-{"action":"deploy","domain":"cm.growcdx.com","app":".hostinger/app","requestedAt":"2026-12-14T17:06:26Z"}
+{"action":"status","domain":"cm.growcdx.com","restart":2,"logPeriod":"1h","requestedAt":"2026-12-14T17:32:43Z"}
