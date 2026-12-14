@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, IBM_Plex_Sans_Arabic, IBM_Plex_Mono } from "next/font/google";
 import { BRAND } from "@/lib/brand";
-import { themeInitScript } from "@/components/dashboard/theme-toggle";
+import { themeInitScript } from "@/lib/theme";
 import "./globals.css";
 
 const plex = IBM_Plex_Sans({
@@ -45,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        {/* From a file with no "use client": see src/lib/theme.ts for why that matters here. */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className={`${plex.variable} ${plexArabic.variable} ${plexMono.variable} font-sans`}>{children}</body>

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { BRAND } from "@/lib/brand";
-import { LandingIntro, introInitScript } from "@/components/landing/intro";
+import { introInitScript } from "@/lib/theme";
+import { LandingIntro } from "@/components/landing/intro";
 import { PulseField } from "@/components/landing/pulse-field";
 
 /**

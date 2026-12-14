@@ -1,15 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-
-const SEEN_KEY = "cm-intro";
-
-/**
- * Runs before the page paints (inline, on the landing page only): the intro
- * plays once per visit, never for reduced motion. It only sets a class on
- * <html>; the CSS keeps the intro hidden without it.
- */
-export const introInitScript = `(function(){try{if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches&&!sessionStorage.getItem("${SEEN_KEY}"))document.documentElement.classList.add("has-intro")}catch(e){}})();`;
+import { INTRO_SEEN_KEY } from "@/lib/theme";
 
 /**
  * The opening card: a line draws down the middle, the two halves of the
@@ -29,7 +21,7 @@ export function LandingIntro({ left, right }: { left: string; right: string }) {
       if (finished) return;
       finished = true;
       try {
-        sessionStorage.setItem(SEEN_KEY, "1");
+        sessionStorage.setItem(INTRO_SEEN_KEY, "1");
       } catch {
         // storage may be blocked: the intro then plays on the next visit too
       }

@@ -3,8 +3,8 @@
 import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { THEME_STORAGE_KEY } from "@/lib/theme";
 
-const STORAGE_KEY = "cm-theme";
 const EVENT = "cm-theme-change";
 
 function subscribe(onChange: () => void) {
@@ -21,7 +21,7 @@ export function ThemeToggle() {
     const next = !readDark();
     document.documentElement.classList.toggle("dark", next);
     try {
-      localStorage.setItem(STORAGE_KEY, next ? "dark" : "light");
+      localStorage.setItem(THEME_STORAGE_KEY, next ? "dark" : "light");
     } catch {
       // storage may be unavailable (private mode); the choice just won't persist
     }
@@ -34,6 +34,3 @@ export function ThemeToggle() {
     </Button>
   );
 }
-
-/** Inline script for the root layout: applies the stored theme before first paint. */
-export const themeInitScript = `(function(){try{var t=localStorage.getItem("${STORAGE_KEY}");if(t==="dark"||(!t&&window.matchMedia("(prefers-color-scheme: dark)").matches)){document.documentElement.classList.add("dark")}}catch(e){}})();`;

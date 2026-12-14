@@ -198,16 +198,28 @@ test.describe("signed-in clinic owner", () => {
     await expect(page.getByTestId("modules-group-clinical")).toContainText("Evidence library");
   });
 
-  test("a status changed on the calendar shows on the booking's block, in words, late or not", async ({ page }) => {
+  test("a status changed on the calendar shows on the booking's block, in words", async ({ page }) => {
     test.skip(!OWN_SERVER, "changes a booking: not on a live demo");
+    // Days ahead, never today or before: a booking of a past day cannot be taken back a step, and
+    // which of today's are late depends on the hour the test runs. (How a late one reads is covered
+    // by the unit test of statusWords.) Eight days on is always in a later week, whatever day a week starts.
+    const day = (ahead: number) => new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    const open = (view: string, ahead: number) => page.goto(`/dashboard/appointments?view=${view}&date=${day(ahead)}`);
+    // A booking still open or confirmed.
+    const candidate = () => page.locator("button[aria-label]").filter({ has: page.getByTestId("block-status").filter({ hasText: /^(Open|Confirmed)$/ }) }).first();
+    let changed = 0;
     for (const view of ["week", "day"]) {
-      await page.goto(`/dashboard/appointments?view=${view}`);
-      // A booking still open or confirmed, late ones included: before, a late one read "Delayed" whatever its status.
-      const block = page.locator("button[aria-label]").filter({ has: page.getByTestId("block-status").filter({ hasText: /^(Open|Confirmed)( · late)?$/ }) }).first();
-      if (!(await block.count())) continue;
+      // The clinic closes one day a week: the first of the coming days with a booking.
+      const tries = view === "week" ? [8] : [2, 3, 4];
+      for (const ahead of tries) {
+        await open(view, ahead);
+        if (await candidate().count()) break;
+      }
+      const block = candidate();
+      await expect(block, `no open or confirmed booking in the ${view} view of the coming days`).toBeVisible();
       const before = (await block.getByTestId("block-status").innerText()).trim();
       const label = (await block.getAttribute("aria-label"))!;
-      const [from, to] = before.startsWith("Open") ? ["Open", "Confirmed"] : ["Confirmed", "Open"];
+      const [from, to] = before === "Open" ? ["Open", "Confirmed"] : ["Confirmed", "Open"];
       const change = async (status: string) => {
         await page.getByRole("button", { name: "Change status" }).click();
         await page.getByTestId("status-dialog").getByRole("radio", { name: new RegExp(`^${status}`) }).check();
@@ -219,14 +231,16 @@ test.describe("signed-in clinic owner", () => {
       await expect(page.getByTestId("booking-status")).toContainText(from);
       await change(to);
       await page.keyboard.press("Escape");
-      const after = label.replace(new RegExp(`${from}( · late)?$`), `${to}$1`);
-      await expect(page.locator(`button[aria-label="${after}"]`).first().getByTestId("block-status")).toHaveText(before.replace(from, to));
+      const after = label.replace(new RegExp(`${from}$`), to);
+      await expect(page.locator(`button[aria-label="${after}"]`).first().getByTestId("block-status")).toHaveText(to);
       // And back, so the demo clinic is left as it was found.
       await page.locator(`button[aria-label="${after}"]`).first().click();
       await change(from);
       await page.keyboard.press("Escape");
-      await expect(page.locator(`button[aria-label="${label}"]`).first().getByTestId("block-status")).toHaveText(before);
+      await expect(page.locator(`button[aria-label="${label}"]`).first().getByTestId("block-status")).toHaveText(from);
+      changed++;
     }
+    expect(changed).toBe(2);
   });
 
   test("a module switched off is gone: from the menu, by its address, from the guides and from the links to it", async ({ page }) => {

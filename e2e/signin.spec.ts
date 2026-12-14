@@ -1,104 +1,113 @@
-import { test, expect } from "@playwright/test";
-import { ANONYMOUS, OWN_SERVER, findReactScript, firstMarkupDifference, resourceDifferences, traceTakeover, watchResources } from "./helpers";
+import { test, expect, type Browser } from "@playwright/test";
+import { ANONYMOUS, OWN_SERVER, findReactScript, traceTakeover, watchResources } from "./helpers";
 
 /**
- * The sign-in page, load after load, each in a browser that has never seen the site: its scripts
- * take the page over without an error. Against a deployed site this runs for a few minutes, since
- * that is when it has gone wrong: in the minutes after the app was restarted.
+ * The sign-in page in a browser that has never seen the site, with its script files arriving in
+ * every order: some loads as they come, then one load per file with that file held back so that
+ * it arrives last. Each time the page's scripts take it over without an error, while someone is
+ * already typing.
  *
- * The host runs more processes of the app when requests pile up, and both failures seen so far came
- * with two of them serving at once, so between loads the test sends a burst of requests together
- * to bring a second process up; every answer carries the tag of the process that sent it.
+ * The order matters because of what went wrong on the live site: the page's <head> held a script
+ * whose text the server took from a browser-side file, so the browser had to wait for that file's
+ * script before React could match the <head>. Whenever that script arrived after the others, React
+ * lost its place, raised its error 418 and drew the whole page again. Nothing in the page or the
+ * files differed between a good load and a bad one, only the order of arrival, which is why it came
+ * and went. Holding each file back in turn makes every order happen on purpose.
  *
- * When a load does raise an error, the report says what the server sent (against a load without
- * the error), where the page the browser ended up with first differs from it, and which server
- * process answered (by when it started, from the health probe), so the cause can be read off the
- * log of a failed run.
+ * When a load does raise an error, the same order is loaded again with a tracer that reads from
+ * React the element it could not match and what had happened in the page until then.
  */
-const LOADS = OWN_SERVER ? 8 : 45;
-const GAP_MS = OWN_SERVER ? 0 : 3_000;
-/** Loads before which a burst is sent, and how many requests it holds. */
-const BURST_BEFORE = OWN_SERVER ? [3] : [6, 12, 20, 30];
-const BURST_SIZE = OWN_SERVER ? 8 : 24;
-const HEADERS = ["server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform", "vary", "etag"];
+const HOLD_MS = OWN_SERVER ? 400 : 700;
+const PLAIN_LOADS = OWN_SERVER ? 2 : 10;
+const GAP_MS = OWN_SERVER ? 0 : 1_000;
 
-test("the sign-in page takes over without a script error, load after load", async ({ browser, request, baseURL }) => {
-  test.setTimeout(LOADS * (GAP_MS + 8_000) + 120_000);
-  const began = Date.now();
-  let clean: string | null = null;
-  let cleanFiles: Map<string, string> | null = null;
-  const instances = new Set<string>();
-  const timeline: string[] = [];
-  const failures: string[] = [];
-  const at = () => `+${Math.round((Date.now() - began) / 1000)}s`.padStart(6);
-  const reactScript = await findReactScript(request, "/login");
-  let cleanEvents: string[] | null = null;
+const short = (path: string) => path.split("/").slice(-2).join("/").replace(/^chunks\//, "").replace(/-[0-9a-f]{16}(?=\.js$)/, "");
 
-  for (let load = 1; load <= LOADS; load++) {
-    if (BURST_BEFORE.includes(load)) {
-      const answers = await Promise.all(
-        Array.from({ length: BURST_SIZE }, () => request.get("/login").then((r) => r.headers()["x-app-instance"] ?? `status ${r.status()}`, () => "no answer")),
-      );
-      const count = new Map<string, number>();
-      for (const a of answers) count.set(a, (count.get(a) ?? 0) + 1);
-      for (const a of answers) if (/^[0-9a-f]{6}$/.test(a)) instances.add(a);
-      timeline.push(`${at()}  burst of ${BURST_SIZE} together, answered by ${[...count].map(([who, n]) => `${who} x${n}`).join(", ")}`);
-    }
+interface Loaded {
+  errors: string[];
+  who: string;
+  scripts: string[];
+  trace: { instrumented: boolean; miss: string[] | null; events: string[] } | null;
+}
 
-    const context = await browser.newContext({ baseURL, storageState: ANONYMOUS });
+/** One load of the sign-in page in a new browser profile, the files in `late` held back; typing starts at once. */
+async function load(browser: Browser, baseURL: string | undefined, late: string[], reactScript: string | null | false): Promise<Loaded> {
+  const context = await browser.newContext({ baseURL, storageState: ANONYMOUS });
+  try {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message.split("\n")[0]!.slice(0, 140)));
     const resources = watchResources(page);
-    const trace = await traceTakeover(page, reactScript);
+    const trace = reactScript === false ? null : await traceTakeover(page, reactScript);
+    if (late.length) {
+      await page.route("**/_next/static/**/*.js", async (route) => {
+        if (late.includes(new URL(route.request().url()).pathname)) await new Promise((done) => setTimeout(done, HOLD_MS));
+        await route.continue();
+      });
+    }
     const response = await page.goto("/login");
-    const sent = (await response?.text().catch(() => "")) ?? "";
-    const headers = response?.headers() ?? {};
-    const who = headers["x-app-instance"] ?? "?";
-    if (who !== "?") instances.add(who);
-    // As a person or the other tests do: start typing as soon as the form is there. Every third
-    // load leaves the form alone, to tell whether the typing has a part in an error.
-    const typed = load % 3 !== 0;
-    if (typed) await page.getByLabel(/e-?mail/i).fill("someone@example.test");
+    // As a person does: start typing as soon as the form is there.
+    await page.getByLabel(/e-?mail/i).fill("someone@example.test");
     await expect(page.getByRole("button", { name: /sign in/i })).toBeEnabled();
     await page.waitForTimeout(400);
-
+    // What was typed in the first moment is still there: a page drawn again loses it.
+    if (!errors.length && (await page.getByLabel(/e-?mail/i).inputValue()) !== "someone@example.test") errors.push("what was typed into the e-mail field was lost");
     const files = await resources.read();
-    const taken = await trace.read();
-    if (!errors.length) {
-      clean ??= sent;
-      cleanFiles ??= files;
-      cleanEvents ??= taken.events;
-      timeline.push(`${at()}  ok     process ${who}  ${sent.length} characters${typed ? "" : "  (nothing typed)"}`);
-    } else {
-      timeline.push(`${at()}  ERROR  process ${who}  ${sent.length} characters${typed ? "" : "  (nothing typed)"}`);
-      const shown = await page.evaluate(() => document.documentElement.outerHTML);
-      const lines = [`load ${load} at ${at()}, process ${who}${typed ? "" : ", nothing typed"}: ${errors.join(" | ")}`];
-      lines.push(`  headers: ${HEADERS.filter((h) => headers[h]).map((h) => `${h}: ${headers[h]}`).join("; ")}`);
-      lines.push(`  as sent: ${sent.length} characters, ${sent.trimEnd().endsWith("</html>") ? "complete" : "cut short"}${clean === null ? "" : clean === sent ? ", the same as a load without the error" : `, a load without the error has ${clean.length}`}`);
-      if (clean !== null && clean !== sent) {
-        let i = 0;
-        while (i < sent.length && i < clean.length && sent[i] === clean[i]) i++;
-        lines.push(`  sent, from where it first differs: ${JSON.stringify(sent.slice(Math.max(0, i - 60), i + 200))}`);
-        lines.push(`  clean, at the same place:          ${JSON.stringify(clean.slice(Math.max(0, i - 60), i + 200))}`);
-      }
-      lines.push(taken.miss ? "  where React gave up:" : `  where React gave up: not recorded (${taken.instrumented ? "its script was read, the place was not reached" : "its script was not found"})`, ...(taken.miss ?? []).map((l) => `    ${l}`));
-      lines.push("  what happened in the page, in order:", ...taken.events.map((l) => `    ${l}`));
-      const difference = firstMarkupDifference(sent, shown);
-      if (difference) lines.push("  the server sent:", ...difference.server.map((l) => `    ${l}`), "  the browser has:", ...difference.client.map((l) => `    ${l}`));
-      else lines.push("  no difference between the markup sent and the page shown (scripts, styles and comments aside)");
-      if (resources.trouble.length) lines.push("  trouble while loading:", ...resources.trouble.map((l) => `    ${l}`));
-      const changed = cleanFiles ? resourceDifferences(cleanFiles, files) : [];
-      lines.push(cleanFiles ? `  scripts and styles against a clean load: ${changed.length ? "" : "the same files with the same content"}` : "  scripts and styles (no clean load to compare with):");
-      lines.push(...(cleanFiles ? changed : [...files].map(([path, v]) => `${path} ${v}`)).map((l) => `    ${l}`));
-      failures.push(lines.join("\n"));
-    }
-    if (load === 1) timeline.push(`        files of the first load: ${[...files].map(([path, v]) => `${path.split("/").pop()} ${v}`).join("; ")}`);
+    return {
+      errors,
+      who: response?.headers()["x-app-instance"] ?? "?",
+      scripts: [...files.keys()].filter((path) => path.endsWith(".js")),
+      trace: trace ? await trace.read() : null,
+    };
+  } finally {
     await context.close();
-    if (GAP_MS) await new Promise((done) => setTimeout(done, GAP_MS));
+  }
+}
+
+test("the sign-in page takes over without a script error, whatever order its scripts arrive in", async ({ browser, request, baseURL }) => {
+  const html = await (await request.get("/login")).text();
+  // The head must not wait for a script: nothing written into the page as text may be a reference to one.
+  expect.soft(html, "a script or markup written into the page refers to a browser-side file").not.toMatch(/__html\\":\\"\$(?!\$)/);
+
+  const named = [...new Set([...html.matchAll(/<script[^>]+src="([^"]+\.js)"/g)].map((m) => new URL(m[1]!, "http://x").pathname))].filter((p) => !/polyfills/.test(p));
+  const timeline: string[] = [];
+  const failures: string[] = [];
+  const record = (name: string, result: Loaded) => {
+    timeline.push(`${result.errors.length ? "ERROR" : "ok   "}  ${name}  (process ${result.who})`);
+    return result.errors.length > 0;
+  };
+  const pause = () => (GAP_MS ? new Promise((done) => setTimeout(done, GAP_MS)) : Promise.resolve());
+
+  // As they come. The first load also tells which scripts the page asks for by itself, later on.
+  const first = await load(browser, baseURL, [], false);
+  const all = [...new Set([...named, ...first.scripts])];
+  const cases: { name: string; late: string[] }[] = [
+    ...Array.from({ length: PLAIN_LOADS - 1 }, () => ({ name: "as they come", late: [] })),
+    ...all.map((path) => ({ name: `${short(path)} last`, late: [path] })),
+    // The page's own files together, after React and the router: the order that failed on the live site.
+    { name: "everything but the first three last", late: all.slice(3) },
+  ];
+  test.setTimeout(cases.length * (GAP_MS + HOLD_MS + 12_000) + 120_000);
+  if (record("as they come", first)) failures.push(`as they come: ${first.errors.join(" | ")}`);
+
+  let reactScript: string | null | undefined;
+  for (const c of cases) {
+    await pause();
+    const result = await load(browser, baseURL, c.late, false);
+    if (!record(c.name, result)) continue;
+    // The same order again, with the tracer: where React gave up, and what led to it.
+    reactScript ??= await findReactScript(request, "/login");
+    const lines = [`${c.name}: ${result.errors.join(" | ")}`];
+    for (let again = 0; again < 3; again++) {
+      const traced = await load(browser, baseURL, c.late, reactScript);
+      if (!traced.errors.length || !traced.trace?.miss) continue;
+      lines.push("  where React gave up:", ...traced.trace.miss.map((l) => `    ${l}`), "  what happened in the page, in order:", ...traced.trace.events.map((l) => `    ${l}`));
+      break;
+    }
+    if (lines.length === 1) lines.push("  the same order loaded three more times with the tracer did not raise it again");
+    failures.push(lines.join("\n"));
   }
 
-  if (cleanEvents) timeline.push("a load without the error, what happened in the page, in order:", ...cleanEvents.map((l) => `    ${l}`));
-  console.log(`sign-in page, ${LOADS} loads, ${instances.size} server process${instances.size === 1 ? "" : "es"} seen (${[...instances].join(", ")}):\n${timeline.join("\n")}`);
+  console.log(`sign-in page, ${cases.length + 1} loads:\n${timeline.map((l) => `  ${l}`).join("\n")}`);
   expect(failures, `\n${failures.join("\n\n")}\n\n${timeline.join("\n")}\n`).toEqual([]);
 });
