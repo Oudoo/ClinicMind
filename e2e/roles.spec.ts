@@ -18,16 +18,39 @@ function watch(page: Page): string[] {
   return errors;
 }
 
+/**
+ * The sign-in page as the server sent it on a load that raised no script error. A load that does
+ * raise one is described against it: whether what was sent differs (something between the server
+ * and the browser changed it, or another build answered) or is the same (the page's own scripts).
+ */
+let cleanSignIn: string | null = null;
+const TELLING_HEADERS = ["server", "cache-control", "age", "content-encoding", "x-cache", "cf-cache-status", "x-litespeed-cache", "x-hcdn-cache-status", "platform"];
+
+function describeSignIn(html: string, headers: Record<string, string>): string {
+  const sent = TELLING_HEADERS.filter((h) => headers[h]).map((h) => `${h}: ${headers[h]}`).join("; ");
+  const whole = html.trimEnd().endsWith("</html>") ? "complete" : "cut short";
+  if (cleanSignIn === null) return `sign-in page as sent: ${html.length} characters, ${whole}; no clean load to compare with; ${sent}`;
+  if (cleanSignIn === html) return `sign-in page as sent: the same ${html.length} characters as a load without the error, ${whole}; ${sent}`;
+  let at = 0;
+  while (at < html.length && at < cleanSignIn.length && html[at] === cleanSignIn[at]) at++;
+  const around = (text: string) => JSON.stringify(text.slice(Math.max(0, at - 80), at + 160));
+  return `sign-in page as sent: ${html.length} characters (${cleanSignIn.length} without the error), ${whole}; first differs at ${at}: ${around(html)} where a clean load has ${around(cleanSignIn)}; ${sent}`;
+}
+
 test.use({ storageState: ANONYMOUS });
 
 for (const email of ACCOUNTS) {
   test(`${email}: every page in the menu opens`, async ({ page }) => {
     const errors = watch(page);
-    await page.goto("/login");
+    const signIn = await page.goto("/login");
+    const signInHtml = (await signIn?.text().catch(() => null)) ?? "";
+    const signInHeaders = signIn?.headers() ?? {};
     await page.getByLabel(/e-?mail/i).fill(email);
     await page.getByLabel(/password/i).fill(DEMO_PASSWORD);
     await page.getByRole("button", { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/(dashboard|platform)/);
+    if (errors.some((e) => e.includes("on /login"))) errors.push(describeSignIn(signInHtml, signInHeaders));
+    else if (signInHtml) cleanSignIn ??= signInHtml;
     const menu = page.getByRole("navigation", { name: "Main" });
     if (await menu.count()) await openMenuGroups(page);
     const pages = (await menu.count())
