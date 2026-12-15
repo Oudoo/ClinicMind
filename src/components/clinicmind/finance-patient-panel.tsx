@@ -147,6 +147,9 @@ export function FinancePatientPanel({
 
   const shownProcedures = allProcedures ? procedures : procedures.slice(0, SHOWN);
   const money = section === "payments";
+  const procedureLabel = (p: ProcedureItem) => (p.undated ? `${p.treatmentName} (accepted ${date(p.performedAt)})` : `${p.treatmentName} on ${date(p.performedAt)}`);
+  // The work with a price to show: everything not cancelled, and a cancelled one that still has a cost on it.
+  const priced = procedures.filter((p) => p.status !== "CANCELLED" || (p.costs?.length ?? 0) > 0);
   // The figures beside Billed, Received and Balance: what insurers were asked for, what was written off.
   const extraFigures = (account?.claimed ? 1 : 0) + (account?.writtenOff ? 1 : 0);
 
@@ -154,7 +157,7 @@ export function FinancePatientPanel({
     <Card id="money" className="scroll-mt-20 space-y-4">
       <SectionTitle
         title={money ? "Payments" : "Procedures"}
-        description={money ? "What was billed, every payment received and what is still owed." : "What was done, by whom and when. Payments are on the Payments tab."}
+        description={money ? "What was billed, every payment received and what is still owed." : payments ? "What was done, by whom and when. Prices, costs and payments are on the Payments tab." : "What was done, by whom and when."}
         action={
           !money ? null : owing > 0 && canPay ? (
             <Button size="sm" variant="success" onClick={() => setDialog({ kind: "payment", amount: owing })}>
@@ -234,11 +237,12 @@ export function FinancePatientPanel({
         {procedures.length ? (
           <ul className="space-y-2">
             {shownProcedures.map((p) => {
-              const label = p.undated ? `${p.treatmentName} (accepted ${date(p.performedAt)})` : `${p.treatmentName} on ${date(p.performedAt)}`;
+              const label = procedureLabel(p);
               const net = p.price - p.discount;
+              // The work and nothing of the money: what it costs, what was paid and the lab's bill are on the Payments tab.
               return (
                 <li key={p.id} className="rounded-md border border-border p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium">{p.treatmentName}</span>
@@ -258,26 +262,17 @@ export function FinancePatientPanel({
                       {p.stages > 1 && (p.status === "PLANNED" || p.status === "STARTED") ? (
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {p.status === "PLANNED"
-                            ? `${p.stages} sessions, each charged as it is done`
+                            ? `${p.stages} sessions planned`
                             : p.stagesDone
                               ? `${p.stagesDone} of ${p.stages} sessions done`
                               : `Started ${p.startedAt ? date(p.startedAt) : ""} · no session done yet`}
                         </p>
                       ) : null}
-                      {p.zeroChargeReason ? <p className="mt-0.5 text-xs text-muted-foreground">No charge: {p.zeroChargeReason}</p> : null}
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <div className="data-label">Price</div>
-                      <div className="text-sm tabular-nums">{formatNumber(net)} EGP</div>
-                      {p.discount ? <div className="tabular-nums text-xs text-muted-foreground">−{formatNumber(p.discount)} discount</div> : null}
                     </div>
                   </div>
                   {p.status === "CANCELLED" && p.cancelReason ? <p className="mt-1 text-xs text-muted-foreground">Cancelled: {p.cancelReason}</p> : null}
                   {p.notes ? <p className="mt-1 text-xs text-muted-foreground">{p.notes}</p> : null}
-                  {p.costs ? (
-                    <ProcedureCosts procedureId={p.id} label={label} materials={p.materials ?? 0} costs={p.costs} timezone={timezone} canAdd={canPay && p.status !== "CANCELLED"} canVoid={canVoid} />
-                  ) : null}
-                  {p.status !== "CANCELLED" && (canSign || canRecordProcedure) ? (
+                  {(p.status === "PLANNED" || p.status === "STARTED") && (canSign || canRecordProcedure) ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {p.status === "PLANNED" && p.stages > 1 && canRecordProcedure ? <ProcedureStartButton procedureId={p.id} label={label} stages={p.stages} timezone={timezone} /> : null}
                       {p.status === "PLANNED" && p.stages === 1 && canSign ? <ProcedureSignButton procedureId={p.id} label={label} /> : null}
@@ -405,6 +400,51 @@ export function FinancePatientPanel({
             <EmptyState title="No payments yet" hint={canPay ? "Record a deposit, a payment or the consultation fee." : "Payments appear once recorded."} />
           )}
           {payments.length >= 100 ? <p className="text-xs text-muted-foreground">The latest 100 payments. The Account tab has the whole ledger.</p> : null}
+        </section>
+      ) : null}
+
+      {/* What each piece of work costs the patient, and what it cost the clinic: here with the rest of the money, not among the procedures. */}
+      {money && priced.length ? (
+        <section aria-label="Procedure prices" className="space-y-2" data-testid="procedure-prices">
+          <h3 className="data-label">
+            Procedure prices <span className="font-normal tabular-nums text-muted-foreground">{priced.length}</span>
+          </h3>
+          <ul className="space-y-2">
+            {(allProcedures ? priced : priced.slice(0, SHOWN)).map((p) => {
+              const net = p.price - p.discount;
+              return (
+                <li key={p.id} className="rounded-md border border-border p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium">{p.treatmentName}</span>
+                        {p.status === "SIGNED" ? null : <Badge tone={STATUS_TONE[p.status]}>{PROCEDURE_STATUS_LABELS[p.status]}</Badge>}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {p.undated ? "No day yet" : <span className="tabular-nums">{date(p.performedAt)}</span>}
+                        {p.doctorName ? ` · ${p.doctorName}` : ""}
+                        {p.stages > 1 ? ` · ${p.stagesDone} of ${p.stages} sessions done, each charged as it is done` : ""}
+                      </p>
+                      {p.zeroChargeReason ? <p className="mt-0.5 text-xs text-muted-foreground">No charge: {p.zeroChargeReason}</p> : null}
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="data-label">Price</div>
+                      <div className="text-sm tabular-nums">{formatNumber(net)} EGP</div>
+                      {p.discount ? <div className="tabular-nums text-xs text-muted-foreground">−{formatNumber(p.discount)} discount</div> : null}
+                    </div>
+                  </div>
+                  {p.costs ? (
+                    <ProcedureCosts procedureId={p.id} label={procedureLabel(p)} materials={p.materials ?? 0} costs={p.costs} timezone={timezone} canAdd={canPay && p.status !== "CANCELLED"} canVoid={canVoid} />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {priced.length > SHOWN ? (
+            <button type="button" className="text-xs text-accent underline-offset-2 hover:underline" onClick={() => setAllProcedures((v) => !v)}>
+              {allProcedures ? "Show fewer" : `Show all ${priced.length}`}
+            </button>
+          ) : null}
         </section>
       ) : null}
 

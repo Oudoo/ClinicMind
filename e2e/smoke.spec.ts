@@ -164,16 +164,18 @@ test.describe("signed-in clinic owner", () => {
     await page.getByRole("tab", { name: "Appointments" }).click();
     await expect(page.getByTestId("patient-prev-next")).toContainText("Previous appointment");
     await expect(page.getByTestId("patient-prev-next")).toContainText("Upcoming appointment");
-    // Procedures is the work and nothing of the money: no payment, balance or "take" on it.
+    // Procedures is the work and nothing of the money: no price, cost, payment, balance or "take" on it.
     await page.getByRole("tab", { name: "Procedures" }).click();
     const work = page.getByRole("tabpanel");
     await expect(work).toContainText("What was done");
-    await expect(work.getByRole("listitem").first()).toContainText("Price");
-    await expect(work).not.toContainText(/received|paid in full|balance|billed|pay balance|take \d|take a payment|take another/i);
+    await expect(work.getByRole("listitem").first()).toBeVisible();
+    await expect(work).not.toContainText(/\bprice\b|\bEGP\b|add a cost|discount|charged|received|paid in full|balance|billed|pay balance|take \d|take a payment|take another/i);
     // Payments is the money, and its numbers agree: the log adds up to "Received", which is the header's total,
     // and billed less received (and what was claimed or written off) is the balance.
     await page.getByRole("tab", { name: "Payments" }).click();
     const money = page.getByRole("tabpanel");
+    // What each procedure costs is here, with the rest of the money.
+    await expect(money.getByTestId("procedure-prices").getByRole("listitem").first()).toContainText(/Price\s*[\d,.]+ EGP/);
     await expect(money).toContainText("every payment received");
     const number = (text: string) => Number(text.replace(/[^0-9-]/g, ""));
     const figures = new Map<string, number>();
