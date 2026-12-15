@@ -2,12 +2,29 @@ import { getActingContext } from "@/lib/auth/session";
 import { assertCan } from "@/lib/auth/rbac";
 import { clientIp, crossOriginRejected, isSameOrigin } from "@/lib/auth/request";
 import { handleApiError, ok, unauthorized } from "@/lib/api";
-import { transitionAppointment } from "@/modules/appointments/service";
+import { recordStatusBlocks, transitionAppointment } from "@/modules/appointments/service";
 import { canSeeAccounts, patientBalances } from "@/modules/finance/ledger";
 import { db } from "@/lib/db";
 import { appointmentErrorResponse } from "../../_lib/errors";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * `GET /api/appointments/[id]/transition` answers `{ blocked: { STATUS: reason } }`: the statuses
+ * this booking's own records refuse (a completed visit with a consultation, a procedure, a charge
+ * or a payment on it cannot become a no-show). The status form asks before it offers the choice.
+ */
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const ctx = await getActingContext(req);
+    if (!ctx) return unauthorized();
+    assertCan(ctx.role, "appointments:write");
+    return ok({ blocked: await recordStatusBlocks(ctx.tenantId, id) });
+  } catch (err) {
+    return appointmentErrorResponse(err) ?? handleApiError(err);
+  }
+}
 
 /**
  * `POST /api/appointments/[id]/transition` body `{ status, reason? }`.

@@ -1130,6 +1130,35 @@ async function applyReschedule(
   return { before: shape(before), after: shape(after), conflicts, slotChanged, timeChanged, overrides };
 }
 
+/**
+ * Why a completed visit cannot be turned into a no-show, or null when it can: a visit with clinical
+ * notes, work or money on it took place, so the record cannot say the patient never came. Asked by
+ * the status form before it offers the choice, and again by the change itself.
+ */
+async function noShowRefusal(tx: Prisma.TransactionClient | typeof db, tenantId: string, id: string): Promise<string | null> {
+  const [visit, procedure, charge, payment] = await Promise.all([
+    tx.visit.findFirst({ where: { tenantId, appointmentId: id }, select: { id: true } }),
+    tx.procedure.findFirst({ where: { tenantId, appointmentId: id, status: { not: "CANCELLED" }, ...notDeleted }, select: { id: true } }),
+    tx.charge.findFirst({ where: { tenantId, appointmentId: id, reversalOfId: null, reversedBy: null }, select: { id: true } }),
+    tx.payment.findFirst({ where: { tenantId, appointmentId: id, ...notDeleted }, select: { id: true } }),
+  ]);
+  const what = visit ? "a recorded consultation" : procedure ? "a procedure" : charge ? "a charge" : payment ? "a payment" : null;
+  return what ? `This visit has ${what} on it, so it cannot be marked as a no-show. Cancel or reverse that first.` : null;
+}
+
+/**
+ * The statuses this booking's own records refuse, with the reason for each: what the clock cannot
+ * tell the status form (rules.ts covers the rest). Today that is one case, a completed visit with
+ * work on it that cannot become a no-show.
+ */
+export async function recordStatusBlocks(tenantId: string, id: string): Promise<Partial<Record<AppointmentStatus, string>>> {
+  const a = await db.appointment.findFirst({ where: { id, tenantId, ...notDeleted }, select: { status: true } });
+  if (!a) throw new AppointmentNotFoundError(id);
+  if (a.status !== "COMPLETED") return {};
+  const refusal = await noShowRefusal(db, tenantId, id);
+  return refusal ? { NO_SHOW: refusal } : {};
+}
+
 const TIMELINE_FOR_STATUS: Partial<Record<AppointmentStatus, string>> = {
   CANCELLED: "Appointment cancelled",
   NO_SHOW: "Missed appointment (no-show)",
@@ -1190,17 +1219,8 @@ export async function transitionAppointment(
       }
 
       if (before.status === "COMPLETED" && input.status === "NO_SHOW") {
-        // A visit with clinical notes, work or money on it took place: the record cannot say the patient never came.
-        const [visit, procedure, charge, payment] = await Promise.all([
-          tx.visit.findFirst({ where: { tenantId, appointmentId: id }, select: { id: true } }),
-          tx.procedure.findFirst({ where: { tenantId, appointmentId: id, status: { not: "CANCELLED" }, ...notDeleted }, select: { id: true } }),
-          tx.charge.findFirst({ where: { tenantId, appointmentId: id, reversalOfId: null, reversedBy: null }, select: { id: true } }),
-          tx.payment.findFirst({ where: { tenantId, appointmentId: id, ...notDeleted }, select: { id: true } }),
-        ]);
-        const what = visit ? "a recorded consultation" : procedure ? "a procedure" : charge ? "a charge" : payment ? "a payment" : null;
-        if (what) {
-          throw new AppointmentTimeError("has_work", `This visit has ${what} on it, so it cannot be marked as a no-show. Cancel or reverse that first.`, before.status, input.status);
-        }
+        const refusal = await noShowRefusal(tx, tenantId, id);
+        if (refusal) throw new AppointmentTimeError("has_work", refusal, before.status, input.status);
       }
 
       const keepsReason = input.status === "CANCELLED" || input.status === "NO_SHOW";

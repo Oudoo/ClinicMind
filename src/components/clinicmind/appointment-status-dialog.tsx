@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Alert, Field } from "@/components/ui/field";
@@ -55,7 +55,25 @@ export function AppointmentStatusDialog({
   onDone: (status: AppointmentStatus) => void;
 }) {
   const reasonId = useId();
-  const options = statusOptions(a, now, timezone);
+  // What the booking's own records refuse (a completed visit with work on it cannot become a
+  // no-show) is asked of the server, so the choice is never offered and then refused on saving.
+  const asksRecords = a.status === "COMPLETED";
+  const [records, setRecords] = useState<Partial<Record<AppointmentStatus, string>> | null>(asksRecords ? null : {});
+  useEffect(() => {
+    if (!asksRecords) return;
+    let live = true;
+    apiFetch<{ blocked: Partial<Record<AppointmentStatus, string>> }>(`/api/appointments/${a.id}/transition`)
+      .then((res) => live && setRecords(res.blocked ?? {}))
+      // No answer: the choice stays open, and saving it still checks.
+      .catch(() => live && setRecords({}));
+    return () => {
+      live = false;
+    };
+  }, [a.id, asksRecords]);
+  const options = statusOptions(a, now, timezone).map((o) => {
+    if (o.blocked || o.status !== "NO_SHOW" || !asksRecords) return o;
+    return { ...o, blocked: records ? (records.NO_SHOW ?? null) : "Checking what is recorded on this visit…" };
+  });
   const [choice, setChoice] = useState<AppointmentStatus | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);

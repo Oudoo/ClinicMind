@@ -14,7 +14,7 @@ import { startOfDayInTz } from "@/lib/time";
 import { lastChangesOf } from "@/modules/appointments/history";
 import { GET as listRoute, POST as createRoute } from "@/app/api/appointments/route";
 import { GET as getRoute, PATCH as patchRoute } from "@/app/api/appointments/[id]/route";
-import { POST as transitionRoute } from "@/app/api/appointments/[id]/transition/route";
+import { GET as statusBlocksRoute, POST as transitionRoute } from "@/app/api/appointments/[id]/transition/route";
 import { GET as staffRoute } from "@/app/api/staff/route";
 import {
   createTenant,
@@ -553,7 +553,13 @@ describe.skipIf(!dbTestsEnabled)("appointments", () => {
       expect(refused.res.status).toBe(409);
       expect(refused.json).toMatchObject({ error: "has_work", from: "COMPLETED", to: "NO_SHOW" });
       expect(refused.json.message).toContain("a recorded consultation");
+      // The status form is told beforehand, in the same words, so it never offers the choice.
+      const blocks = (id: string, cookie = ownerCookie) => statusBlocksRoute(request(`/api/appointments/${id}/transition`, { cookie }), params(id));
+      expect(await (await blocks(seen)).json()).toEqual({ blocked: { NO_SHOW: refused.json.message } });
+      expect((await blocks(seen, assistantCookie)).status).toBe(403);
+      expect((await statusBlocksRoute(request(`/api/appointments/${seen}/transition`), params(seen))).status).toBe(401);
       await db.visit.delete({ where: { id: visit.id } });
+      expect(await (await blocks(seen)).json()).toEqual({ blocked: {} });
       expect((await transition(seen, { status: "NO_SHOW" })).res.status).toBe(200);
 
       // A missed visit's slot was given to someone else: it cannot come back on top of them.

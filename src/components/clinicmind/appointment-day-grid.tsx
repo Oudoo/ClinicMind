@@ -1,7 +1,7 @@
 "use client";
 
 import { zonedParts } from "@/lib/time";
-import { cn } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentDTO } from "@/modules/appointments/dto";
 import { KIND_CHIP, STATUS_FILL, statusWords, visitType, visualStatus } from "@/modules/appointments/status-colors";
 import type { WorkingHours } from "@/modules/appointments/transitions";
@@ -157,14 +157,22 @@ export function AppointmentDayGrid({
                 const type = visitType(appointment);
                 const who = showDoctor ? appointment.doctor?.fullName : appointment.room;
                 const words = statusWords(appointment, now);
-                const label = `${clockLabel(start)} to ${clockLabel(end)}, ${appointment.patient.fullName}, ${words}`;
+                // A deposit still to pay is said on the block too, so the desk sees it without opening the booking.
+                const deposit = appointment.depositDue ? `Deposit due ${formatNumber(appointment.depositDue)} EGP` : null;
+                // With its amount where a third line has the room for it, in two words on a shorter block.
+                const depositChip = deposit ? (
+                  <span className="shrink-0 rounded bg-white px-1.5 py-px text-[0.6875rem] font-medium leading-4 text-neutral-900" data-testid="block-deposit">
+                    {tall ? deposit : "Deposit due"}
+                  </span>
+                ) : null;
+                const label = [`${clockLabel(start)} to ${clockLabel(end)}`, appointment.patient.fullName, words, deposit].filter(Boolean).join(", ");
                 return (
                   <button
                     key={appointment.id}
                     type="button"
                     onClick={() => onOpen(appointment)}
                     aria-label={label}
-                    title={[`${clockLabel(start)} – ${clockLabel(end)}`, appointment.patient.fullName, words, type, appointment.doctor?.fullName, appointment.room].filter(Boolean).join("\n")}
+                    title={[`${clockLabel(start)} – ${clockLabel(end)}`, appointment.patient.fullName, words, deposit, type, appointment.doctor?.fullName, appointment.room].filter(Boolean).join("\n")}
                     className={cn(
                       "absolute z-10 flex flex-col items-start gap-1 overflow-hidden rounded-md px-2 py-1 text-left shadow-sm ring-1 ring-black/10 transition-[filter,box-shadow] hover:z-[15] hover:brightness-110 hover:shadow-md focus-visible:z-[15] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground",
                       STATUS_FILL[status],
@@ -184,6 +192,7 @@ export function AppointmentDayGrid({
                         <>
                           <span className="shrink-0 text-xs font-normal tabular-nums text-white/90">{clockLabel(start)}</span>
                           <span className="shrink-0 rounded bg-black/25 px-1.5 py-px text-[0.6875rem] leading-4" data-testid="block-status">{words}</span>
+                          {depositChip}
                         </>
                       )}
                     </span>
@@ -191,12 +200,17 @@ export function AppointmentDayGrid({
                       <span className="flex w-full min-w-0 items-center gap-1 text-xs leading-4 text-white/90">
                         <span className="shrink-0 tabular-nums">{clockLabel(start)}</span>
                         <span className="shrink-0 rounded bg-black/25 px-1.5 py-px text-[0.6875rem] font-medium text-white" data-testid="block-status">{words}</span>
-                        {who ? <span className="truncate rounded bg-black/25 px-1.5 py-px font-medium text-white">{who}</span> : null}
+                        {/* Two lines only: the deposit takes the place of the doctor or room, which the tooltip and the booking's panel still say. */}
+                        {tall ? null : depositChip}
+                        {who && (tall || !depositChip) ? <span className="truncate rounded bg-black/25 px-1.5 py-px font-medium text-white">{who}</span> : null}
                       </span>
                     ) : null}
                     {tall ? (
-                      <span className={cn("max-w-full truncate rounded px-1.5 py-px text-xs font-medium leading-4", KIND_CHIP[appointment.kind])} dir="auto">
-                        {type}
+                      <span className="flex w-full min-w-0 items-center gap-1">
+                        <span className={cn("min-w-0 truncate rounded px-1.5 py-px text-xs font-medium leading-4", KIND_CHIP[appointment.kind])} dir="auto">
+                          {type}
+                        </span>
+                        {depositChip}
                       </span>
                     ) : null}
                   </button>

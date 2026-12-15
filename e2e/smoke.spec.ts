@@ -231,7 +231,9 @@ test.describe("signed-in clinic owner", () => {
       await expect(page.getByTestId("booking-status")).toContainText(from);
       await change(to);
       await page.keyboard.press("Escape");
-      const after = label.replace(new RegExp(`${from}$`), to);
+      // The status is the third thing the label says; a deposit still to pay may follow it.
+      const after = label.replace(new RegExp(`, ${from}(?=$|, )`), `, ${to}`);
+      expect(after).not.toBe(label);
       await expect(page.locator(`button[aria-label="${after}"]`).first().getByTestId("block-status")).toHaveText(to);
       // And back, so the demo clinic is left as it was found.
       await page.locator(`button[aria-label="${after}"]`).first().click();
@@ -241,6 +243,29 @@ test.describe("signed-in clinic owner", () => {
       changed++;
     }
     expect(changed).toBe(2);
+  });
+
+  test("a deposit still to pay is said on the booking's block, in the week and the day", async ({ page }) => {
+    const day = (ahead: number) => new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    // The first of the coming weeks with a deposit to pay: its day's column.
+    const column = page.locator("section").filter({ has: page.getByTestId("block-deposit") }).first();
+    for (const ahead of [0, 7, 14]) {
+      await page.goto(`/dashboard/appointments?view=week&date=${day(ahead)}`);
+      await expect(page.getByRole("button", { name: "New appointment" })).toBeVisible();
+      if (await column.count()) break;
+    }
+    // A demo clinic rebuilt today has one; a live one may have collected them all.
+    test.skip(!(await column.count()) && !OWN_SERVER, "no deposit is due in the coming three weeks");
+    await expect(column, "the demo clinic has no booking with a deposit to pay in the coming three weeks").toBeVisible();
+    const block = column.locator("button[aria-label]").filter({ has: page.getByTestId("block-deposit") }).first();
+    await expect(block.getByTestId("block-deposit")).toHaveText(/^Deposit due [\d,.]+ EGP$/);
+    expect(await block.getAttribute("aria-label")).toContain("deposit due");
+    // The same day on its own: the block says it there too.
+    await column.getByRole("link").first().click();
+    await expect(page).toHaveURL(/view=day/);
+    const inDay = page.locator("button[aria-label]").filter({ has: page.getByTestId("block-deposit") }).first();
+    await expect(inDay.getByTestId("block-deposit")).toContainText("Deposit due");
+    expect(await inDay.getAttribute("aria-label")).toContain("Deposit due");
   });
 
   test("a module switched off is gone: from the menu, by its address, from the guides and from the links to it", async ({ page }) => {

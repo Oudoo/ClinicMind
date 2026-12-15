@@ -13,7 +13,7 @@ import { ToastProvider, useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/http";
 import { balanceWords } from "@/modules/finance/ledger-copy";
 import { dateKeyInTz, formatDateInTz, formatTimeInTz, fromDateKey } from "@/lib/time";
-import { cn } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
 import type { AppointmentDTO, WaitingEntryDTO } from "@/modules/appointments/dto";
 import { availableTransitions, isClosedDay } from "@/modules/appointments/rules";
 import { KIND_CHIP, STATUS_FILL, VISUAL_LABEL, VISUAL_STATUSES, statusWords, visitType, visualStatus, type VisualStatus } from "@/modules/appointments/status-colors";
@@ -427,8 +427,8 @@ function Calendar({
                           key={a.id}
                           type="button"
                           onClick={() => setDetailId(a.id)}
-                          aria-label={`${formatTimeInTz(new Date(a.startsAt), timezone)} ${a.patient.fullName}, ${statusWords(a, now)}`}
-                          title={[statusWords(a, now), visitType(a), a.doctor?.fullName].filter(Boolean).join(" · ")}
+                          aria-label={`${formatTimeInTz(new Date(a.startsAt), timezone)} ${a.patient.fullName}, ${statusWords(a, now)}${a.depositDue ? `, deposit due ${formatNumber(a.depositDue)} EGP` : ""}`}
+                          title={[statusWords(a, now), a.depositDue ? `Deposit due ${formatNumber(a.depositDue)} EGP` : null, visitType(a), a.doctor?.fullName].filter(Boolean).join(" · ")}
                           className={cn("block w-full rounded-md px-2 py-1.5 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground", STATUS_FILL[status], pendingId === a.id && "opacity-60")}
                         >
                           <span className="block text-xs tabular-nums text-white/90">
@@ -440,8 +440,16 @@ function Calendar({
                             {visitType(a)}
                           </span>
                           {/* The status in words: two shades of one colour are not told apart at a glance. */}
-                          <span className="mt-1 inline-block max-w-full truncate rounded bg-black/25 px-1.5 py-px text-[0.6875rem] font-medium leading-4" data-testid="block-status">
-                            {statusWords(a, now)}
+                          <span className="mt-1 flex flex-wrap items-center gap-1">
+                            <span className="inline-block max-w-full truncate rounded bg-black/25 px-1.5 py-px text-[0.6875rem] font-medium leading-4" data-testid="block-status">
+                              {statusWords(a, now)}
+                            </span>
+                            {/* A deposit still to pay is said on the block, so the desk sees it without opening the booking. */}
+                            {a.depositDue ? (
+                              <span className="inline-block max-w-full truncate rounded bg-white px-1.5 py-px text-[0.6875rem] font-medium leading-4 text-neutral-900" data-testid="block-deposit">
+                                Deposit due {formatNumber(a.depositDue)} EGP
+                              </span>
+                            ) : null}
                           </span>
                         </button>
                       );
