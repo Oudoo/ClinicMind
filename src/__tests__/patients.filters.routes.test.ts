@@ -8,13 +8,13 @@ import type { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Tests seed and inspect across clinics: the system connection, outside row-level security.
 import { systemDb as db } from "@/lib/db";
-import { dateKeyInTz } from "@/lib/time";
+import { addDays, dateKeyInTz, startOfDayInTz } from "@/lib/time";
 import { GET as listRoute } from "@/app/api/patients/route";
 import { GET as exportRoute } from "@/app/api/patients/export/route";
 import { GET as viewsListRoute, POST as viewsCreateRoute } from "@/app/api/patients/views/route";
 import { DELETE as viewDeleteRoute, PATCH as viewPatchRoute } from "@/app/api/patients/views/[id]/route";
 import { EXPORT_COLUMNS, csvCell, csvTextCell } from "@/modules/patients/export";
-import { parsePatientListQuery, patientFiltersOnly } from "@/modules/patients/filters";
+import { QUICK_VIEWS, matchesQuickView, parsePatientListQuery, patientFilterChips, patientFiltersOnly, withoutFilter } from "@/modules/patients/filters";
 import { canonicalPhone, normalizeDigits, phoneVariants } from "@/modules/patients/search";
 import { createTenant, createUser, dbTestsEnabled, deleteTenants, request, sessionCookieFor } from "@/test/db";
 
@@ -38,6 +38,14 @@ describe("patient list query parsing (pure)", () => {
     expect(q).toEqual({ q: "Sara", gender: "FEMALE", tag: "vip", visit: "90", reg: "custom", from: "2026-01-01", sort: "name_desc", page: 3 });
     // A custom range without either bound is no filter at all.
     expect(parsePatientListQuery(new URLSearchParams("reg=custom"))).toEqual({});
+    // The day of an appointment: the dashboard's choices; the two dates only with "custom".
+    expect(parsePatientListQuery(new URLSearchParams("appt=yesterday&afrom=2026-01-01&reg=today"))).toEqual({ appt: "yesterday", reg: "today" });
+    expect(parsePatientListQuery(new URLSearchParams("appt=custom&afrom=2026-01-01&ato=bad"))).toEqual({ appt: "custom", afrom: "2026-01-01" });
+    expect(parsePatientListQuery(new URLSearchParams("appt=custom"))).toEqual({});
+    expect(parsePatientListQuery(new URLSearchParams("appt=lastyear"))).toEqual({});
+    expect(patientFilterChips({ appt: "yesterday" }).map((c) => c.label)).toEqual(["Appointment yesterday"]);
+    expect(withoutFilter({ appt: "custom", afrom: "2026-01-01", ato: "2026-01-02", tag: "vip" }, "appt")).toEqual({ tag: "vip", page: undefined });
+    expect(QUICK_VIEWS.filter((v) => matchesQuickView({ appt: "yesterday", sort: "name_asc" }, v.query)).map((v) => v.label)).toEqual(["Appointment yesterday"]);
     expect(patientFiltersOnly(q)).toEqual({ q: "Sara", gender: "FEMALE", tag: "vip", visit: "90", reg: "custom", from: "2026-01-01", sort: "name_desc" });
   });
 
@@ -251,6 +259,37 @@ describe.skipIf(!dbTestsEnabled)("patients filters, sorting, export and saved vi
     it("filters by doctor: an upcoming booking or a past visit with them", async () => {
       expect((await list(`doctor=${doctor1.id}`)).names).toEqual(["Amira Fathy"]);
       expect((await list(`doctor=${doctor2.id}`)).names).toEqual(["Carmen Hany", "Bassem Nabil"]);
+    });
+
+    it("filters by the day of an appointment as the dashboard reads the days: yesterday, today, tomorrow, custom dates, whatever the status", async () => {
+      const noon = (offset: number) => new Date(addDays(startOfDayInTz(new Date(), TZ), offset, TZ).getTime() + 12 * 3_600_000);
+      const booking = (patientId: string, offset: number, status: "COMPLETED" | "NO_SHOW" | "SCHEDULED" | "CANCELLED") =>
+        db.appointment.create({ data: { tenantId: a, patientId, doctorId: doctor2.id, startsAt: noon(offset), endsAt: new Date(noon(offset).getTime() + 30 * 60_000), status } });
+      const made = [await booking(P.bassem, -1, "COMPLETED"), await booking(P.fady, -1, "NO_SHOW"), await booking(P.carmen, 0, "SCHEDULED"), await booking(P.ehab, 1, "CANCELLED")];
+      try {
+        expect((await list("appt=yesterday")).names).toEqual(["Fady Kamel", "Bassem Nabil"]);
+        expect((await list("appt=today")).names).toEqual(["Carmen Hany"]);
+        expect((await list("appt=tomorrow")).names).toEqual(["Ehab Kamel"]);
+        const key = (offset: number) => dateKeyInTz(noon(offset), TZ);
+        expect((await list(`appt=custom&afrom=${key(-1)}&ato=${key(0)}`)).names).toEqual(["Fady Kamel", "Carmen Hany", "Bassem Nabil"]);
+        // Either way round, and one end alone is that day.
+        expect((await list(`appt=custom&afrom=${key(0)}&ato=${key(-1)}`)).names).toEqual(["Fady Kamel", "Carmen Hany", "Bassem Nabil"]);
+        expect((await list(`appt=custom&ato=${key(1)}`)).names).toEqual(["Ehab Kamel"]);
+        // With the other filters.
+        expect((await list("appt=yesterday&visit=never")).names).toEqual(["Fady Kamel"]);
+      } finally {
+        await db.appointment.deleteMany({ where: { id: { in: made.map((m) => m.id) } } });
+      }
+    });
+
+    it("filters by registration today and yesterday on the clinic clock", async () => {
+      const today = (await list("reg=today")).names;
+      const yesterday = (await list("reg=yesterday")).names;
+      // Registered seconds ago: today, or yesterday when the test runs in the first minute of the clinic's day.
+      for (const name of ["Fady Kamel", "Ehab Kamel"]) expect([...today, ...yesterday]).toContain(name);
+      // Two days ago is neither.
+      expect([...today, ...yesterday]).not.toContain("Amira Fathy");
+      expect([...today, ...yesterday]).not.toContain("Bassem Nabil");
     });
 
     it("filters by registration date: this week, or a custom range on the clinic clock", async () => {

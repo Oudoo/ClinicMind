@@ -3,11 +3,13 @@
  * the API route, the CSV export and the client-side filter bar. Deliberately
  * free of server imports (no Prisma, no env) so the client bundle can use it.
  *
- * URL shape: `?q=&gender=&age=&tag=&doctor=&upcoming=&visit=&reg=&from=&to=
- * &lang=&source=&archived=&sort=&page=`. Every value is validated against
- * the lists below; anything unknown is dropped rather than rejected, so a
- * stale bookmark still renders the list.
+ * URL shape: `?q=&gender=&age=&tag=&doctor=&upcoming=&appt=&afrom=&ato=&visit=
+ * &reg=&from=&to=&lang=&source=&archived=&sort=&page=`. Every value is validated
+ * against the lists below; anything unknown is dropped rather than rejected, so
+ * a stale bookmark still renders the list.
  */
+
+import { RANGE_LABEL, RANGE_PRESETS, type RangePreset } from "@/modules/appointments/date-range";
 
 export const PATIENT_FILTER_KEYS = [
   "q",
@@ -16,6 +18,9 @@ export const PATIENT_FILTER_KEYS = [
   "tag",
   "doctor",
   "upcoming",
+  "appt",
+  "afrom",
+  "ato",
   "visit",
   "reg",
   "from",
@@ -51,6 +56,14 @@ export const UPCOMING_OPTIONS = [
 ] as const;
 export type UpcomingKey = (typeof UPCOMING_OPTIONS)[number]["key"];
 
+/**
+ * The day of an appointment: the same choices as the Date filter of the dashboard and read the
+ * same way (appointments/date-range.ts), so "Yesterday" here lists the patients of the bookings
+ * the dashboard lists for yesterday.
+ */
+export const APPOINTMENT_DAY_OPTIONS = RANGE_PRESETS.map((key) => ({ key, label: RANGE_LABEL[key] }));
+export type AppointmentDayKey = RangePreset;
+
 export const VISIT_WINDOWS = [
   { key: "30", label: "Within 30 days", days: 30 },
   { key: "90", label: "Within 90 days", days: 90 },
@@ -61,6 +74,8 @@ export const VISIT_WINDOWS = [
 export type VisitWindowKey = (typeof VISIT_WINDOWS)[number]["key"];
 
 export const REGISTERED_WINDOWS = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
   { key: "week", label: "This week" },
   { key: "month", label: "This month" },
   { key: "quarter", label: "This quarter" },
@@ -113,6 +128,11 @@ export interface PatientListQuery {
   tag?: string;
   doctor?: string;
   upcoming?: UpcomingKey;
+  /** Patients with an appointment in this stretch of days (any status, as the dashboard lists them). */
+  appt?: AppointmentDayKey;
+  /** `YYYY-MM-DD`, only with `appt=custom`. */
+  afrom?: string;
+  ato?: string;
   visit?: VisitWindowKey;
   reg?: RegisteredKey;
   /** `YYYY-MM-DD`, only with `reg=custom`. */
@@ -127,6 +147,9 @@ export interface PatientListQuery {
 
 /** One-click presets shown above the table; each is just a query. */
 export const QUICK_VIEWS: { key: string; label: string; query: PatientListQuery }[] = [
+  { key: "appt-today", label: "Appointment today", query: { appt: "today" } },
+  { key: "appt-yesterday", label: "Appointment yesterday", query: { appt: "yesterday" } },
+  { key: "appt-tomorrow", label: "Appointment tomorrow", query: { appt: "tomorrow" } },
   { key: "new-month", label: "New this month", query: { reg: "month" } },
   { key: "no-visit-6m", label: "No visit in 6 months", query: { visit: "over180" } },
   { key: "upcoming-week", label: "Upcoming this week", query: { upcoming: "week" } },
@@ -161,6 +184,9 @@ export function parsePatientListQuery(raw: RawQuery): PatientListQuery {
   const reg = oneOf(get("reg"), REGISTERED_WINDOWS.map((r) => r.key));
   const from = get("from");
   const to = get("to");
+  const appt = oneOf(get("appt"), RANGE_PRESETS);
+  const afrom = get("afrom");
+  const ato = get("ato");
   const pageRaw = Number.parseInt(get("page") ?? "1", 10);
   const query: PatientListQuery = {
     q,
@@ -169,6 +195,9 @@ export function parsePatientListQuery(raw: RawQuery): PatientListQuery {
     tag,
     doctor,
     upcoming: oneOf(get("upcoming"), UPCOMING_OPTIONS.map((u) => u.key)),
+    appt,
+    afrom: appt === "custom" && afrom && DATE_KEY.test(afrom) ? afrom : undefined,
+    ato: appt === "custom" && ato && DATE_KEY.test(ato) ? ato : undefined,
     visit: oneOf(get("visit"), VISIT_WINDOWS.map((v) => v.key)),
     reg,
     from: reg === "custom" && from && DATE_KEY.test(from) ? from : undefined,
@@ -181,6 +210,7 @@ export function parsePatientListQuery(raw: RawQuery): PatientListQuery {
   };
   // A custom range without either bound is no filter at all.
   if (query.reg === "custom" && !query.from && !query.to) query.reg = undefined;
+  if (query.appt === "custom" && !query.afrom && !query.ato) query.appt = undefined;
   return stripUndefined(query);
 }
 
@@ -243,6 +273,10 @@ export function patientFilterChips(
   if (query.tag) chips.push({ key: "tag", label: `Tag: ${query.tag}` });
   if (query.doctor) chips.push({ key: "doctor", label: `Doctor: ${lookup.doctorName?.(query.doctor) ?? "selected"}` });
   if (query.upcoming) chips.push({ key: "upcoming", label: label(UPCOMING_OPTIONS, query.upcoming) });
+  if (query.appt) {
+    const days = query.appt === "custom" ? [query.afrom ?? "…", query.ato ?? "…"].join(" → ") : RANGE_LABEL[query.appt].toLowerCase();
+    chips.push({ key: "appt", label: `Appointment ${days}` });
+  }
   if (query.visit) chips.push({ key: "visit", label: `Last visit: ${label(VISIT_WINDOWS, query.visit).toLowerCase()}` });
   if (query.reg) {
     const range =
@@ -257,13 +291,17 @@ export function patientFilterChips(
   return chips;
 }
 
-/** Remove one filter (the custom date bounds go with `reg`) and reset to page 1. */
+/** Remove one filter (the custom date bounds go with `reg` and with `appt`) and reset to page 1. */
 export function withoutFilter(query: PatientListQuery, key: PatientFilterKey): PatientListQuery {
   const next: PatientListQuery = { ...query, page: undefined };
   delete next[key];
   if (key === "reg") {
     delete next.from;
     delete next.to;
+  }
+  if (key === "appt") {
+    delete next.afrom;
+    delete next.ato;
   }
   return next;
 }

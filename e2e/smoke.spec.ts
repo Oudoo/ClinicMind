@@ -268,6 +268,35 @@ test.describe("signed-in clinic owner", () => {
     expect(await inDay.getAttribute("aria-label")).toContain("Deposit due");
   });
 
+  test("the patient list filters by the day of an appointment, yesterday included, and its custom dates open", async ({ page }) => {
+    // Yesterday on the clinic clock, and the patients of its bookings as the appointment book has them.
+    const keyOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(d);
+    const [y, m, d] = keyOf(new Date()).split("-").map(Number);
+    const yesterday = new Date(Date.UTC(y!, m! - 1, d! - 1)).toISOString().slice(0, 10);
+    const res = await page.request.get(`/api/appointments?from=${new Date(Date.now() - 3 * 86_400_000).toISOString()}&to=${new Date().toISOString()}`);
+    expect(res.ok()).toBe(true);
+    const { appointments } = (await res.json()) as { appointments: { startsAt: string; patientId: string }[] };
+    const expected = new Set(appointments.filter((a) => keyOf(new Date(a.startsAt)) === yesterday).map((a) => a.patientId)).size;
+
+    await page.goto("/dashboard/patients");
+    await page.getByLabel("View", { exact: true }).selectOption({ label: "Appointment yesterday" });
+    await expect(page).toHaveURL(/appt=yesterday/);
+    await expect(page.getByRole("button", { name: /Appointment yesterday/ })).toBeVisible();
+    await expect(page.getByText(new RegExp(`^${expected} patients?$`))).toBeVisible();
+
+    // Custom dates open their two date boxes, starting on today; so does a custom registration range.
+    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByLabel("Appointment date").selectOption({ label: "Custom dates" });
+    await expect(page).toHaveURL(/appt=custom&afrom=\d{4}-\d{2}-\d{2}&ato=\d{4}-\d{2}-\d{2}/);
+    await expect(page.getByLabel("Appointments from")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await page.getByLabel("Appointments from").fill(yesterday);
+    await page.getByLabel("Appointments to").fill(yesterday);
+    await expect(page.getByText(new RegExp(`^${expected} patients?$`))).toBeVisible();
+    await page.getByLabel("Registered").selectOption({ label: "Custom range" });
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(page.getByLabel("Registered").locator("option")).toContainText(["Today", "Yesterday"]);
+  });
+
   test("a module switched off is gone: from the menu, by its address, from the guides and from the links to it", async ({ page }) => {
     test.skip(!OWN_SERVER, "changes the clinic's settings: not on a live demo");
     const before = await hiddenModules(page);

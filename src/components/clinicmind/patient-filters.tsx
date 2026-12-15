@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { startTransition, useId, useOptimistic, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
   REGISTERED_WINDOWS,
   SORT_OPTIONS,
   SOURCE_OPTIONS,
+  APPOINTMENT_DAY_OPTIONS,
   UPCOMING_OPTIONS,
   VISIT_WINDOWS,
   hasPatientFilters,
@@ -47,7 +48,7 @@ const CONTROL = "h-9 bg-card";
  * client-side. The filters in force stay in view as chips with an X.
  */
 export function PatientFilters({
-  query,
+  query: served,
   total,
   doctors,
   tags,
@@ -68,12 +69,35 @@ export function PatientFilters({
   const id = useId();
   const [open, setOpen] = useState(false);
 
-  const navigate = (next: PatientListQuery) => router.replace(patientListHref(next), { scroll: false });
+  // What was just chosen shows at once and stands until the server answers with the list for it, so a
+  // second change made meanwhile (the other end of a date range) builds on the first instead of undoing it.
+  const [query, show] = useOptimistic(served);
+  const navigate = (next: PatientListQuery) =>
+    startTransition(() => {
+      show(next);
+      router.replace(patientListHref(next), { scroll: false });
+    });
   const set = <K extends keyof PatientListQuery>(key: K, value: PatientListQuery[K]) => {
     const next: PatientListQuery = { ...query, page: undefined, [key]: value || undefined };
     if (key === "reg" && value !== "custom") {
       delete next.from;
       delete next.to;
+    }
+    if (key === "appt" && value !== "custom") {
+      delete next.afrom;
+      delete next.ato;
+    }
+    // Custom dates start as today alone: a stretch with no day in it is no filter, and its two date boxes would never show.
+    if ((key === "reg" || key === "appt") && value === "custom") {
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      if (key === "reg") {
+        next.from ??= today;
+        next.to ??= today;
+      } else {
+        next.afrom ??= today;
+        next.ato ??= today;
+      }
     }
     navigate(next);
   };
@@ -183,6 +207,18 @@ export function PatientFilters({
             any="Any doctor"
           />
           <FilterSelect id={`${id}-upcoming`} label="Upcoming appointment" value={query.upcoming ?? ""} onChange={(v) => set("upcoming", v as PatientListQuery["upcoming"])} options={UPCOMING_OPTIONS} any="Any" />
+          {/* The dashboard's own day choices: the patients of the bookings of those days. */}
+          <FilterSelect id={`${id}-appt`} label="Appointment date" value={query.appt ?? ""} onChange={(v) => set("appt", v as PatientListQuery["appt"])} options={APPOINTMENT_DAY_OPTIONS} any="Any day" />
+          {query.appt === "custom" ? (
+            <>
+              <Field label="Appointments from" htmlFor={`${id}-afrom`}>
+                <Input id={`${id}-afrom`} type="date" value={query.afrom ?? ""} onChange={(e) => set("afrom", e.target.value)} className="h-9" />
+              </Field>
+              <Field label="Appointments to" htmlFor={`${id}-ato`}>
+                <Input id={`${id}-ato`} type="date" value={query.ato ?? ""} onChange={(e) => set("ato", e.target.value)} className="h-9" />
+              </Field>
+            </>
+          ) : null}
           <FilterSelect id={`${id}-visit`} label="Last visit" value={query.visit ?? ""} onChange={(v) => set("visit", v as PatientListQuery["visit"])} options={VISIT_WINDOWS} any="Any time" />
           <FilterSelect id={`${id}-reg`} label="Registered" value={query.reg ?? ""} onChange={(v) => set("reg", v as PatientListQuery["reg"])} options={REGISTERED_WINDOWS} any="Any time" />
           {query.reg === "custom" ? (

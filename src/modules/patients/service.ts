@@ -5,7 +5,8 @@ import { audit } from "@/lib/audit";
 import { can } from "@/lib/auth/rbac";
 import { ingestInBackground } from "@/modules/knowledge/ingest";
 import { parsePaging, zDate, zOptionalText, zPhone, zText } from "@/lib/validation";
-import { endOfDayInTz, fromDateKey, startOfWeekInTz, zonedParts, zonedTimeToUtc } from "@/lib/time";
+import { addDays, endOfDayInTz, fromDateKey, startOfDayInTz, startOfWeekInTz, zonedParts, zonedTimeToUtc } from "@/lib/time";
+import { resolveRange } from "@/modules/appointments/date-range";
 import { getTenantTimezone } from "@/modules/appointments/service";
 import {
   AGE_BANDS,
@@ -405,6 +406,9 @@ export interface ListPatientsOptions {
   /** Patients with an upcoming appointment or a past visit with this doctor. */
   doctorId?: string;
   upcoming?: UpcomingKey;
+  /** Patients with an appointment starting between these two instants, whatever its status. */
+  appointmentFrom?: Date;
+  appointmentTo?: Date;
   lastVisit?: VisitWindowKey;
   registeredFrom?: Date;
   registeredTo?: Date;
@@ -538,6 +542,11 @@ function patientsWhere(
   if (opts.upcoming === "no") and.push({ appointments: { none: upcomingAppointmentWhere(tenantId, now) } });
   if (opts.upcoming === "week") {
     and.push({ appointments: { some: upcomingAppointmentWhere(tenantId, now, new Date(now.getTime() + 7 * DAY_MS)) } });
+  }
+
+  // The patients of the bookings of those days: every booking the dashboard and the calendar list for them.
+  if (opts.appointmentFrom && opts.appointmentTo) {
+    and.push({ appointments: { some: { tenantId, ...notDeleted, startsAt: { gte: opts.appointmentFrom, lte: opts.appointmentTo } } } });
   }
 
   if (opts.lastVisit) {
@@ -745,9 +754,15 @@ export async function listPatientsForExport(tenantId: string, opts: ListPatients
   );
 }
 
-/** Start of the clinic's current week / month / quarter, or the custom bounds, as instants. */
+/** Today, yesterday, the start of the clinic's current week / month / quarter, or the custom bounds, as instants. */
 function registeredRange(query: PatientListQuery, timezone: string, now: Date): { from?: Date; to?: Date } | null {
   switch (query.reg) {
+    case "today":
+      return { from: startOfDayInTz(now, timezone), to: now };
+    case "yesterday": {
+      const day = addDays(startOfDayInTz(now, timezone), -1, timezone);
+      return { from: day, to: endOfDayInTz(day, timezone) };
+    }
     case "week":
       return { from: startOfWeekInTz(now, timezone), to: now };
     case "month": {
@@ -773,6 +788,7 @@ function registeredRange(query: PatientListQuery, timezone: string, now: Date): 
 /** Translate a validated URL query into service options on the clinic clock. */
 export function listOptionsFromQuery(query: PatientListQuery, timezone: string, now = new Date()): ListPatientsOptions {
   const range = registeredRange(query, timezone, now);
+  const booked = query.appt ? resolveRange({ range: query.appt, from: query.afrom, to: query.ato }, now, timezone) : null;
   return {
     q: query.q,
     tag: query.tag,
@@ -780,6 +796,8 @@ export function listOptionsFromQuery(query: PatientListQuery, timezone: string, 
     ageBand: query.age,
     doctorId: query.doctor,
     upcoming: query.upcoming,
+    appointmentFrom: booked?.from,
+    appointmentTo: booked?.to,
     lastVisit: query.visit,
     registeredFrom: range?.from,
     registeredTo: range?.to,
