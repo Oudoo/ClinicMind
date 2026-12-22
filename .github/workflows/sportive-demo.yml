@@ -1,0 +1,29 @@
+name: Deploy verified Sportive release to its newly created website
+on:
+  push:
+    branches: ['demo/hostinger-showcase']
+    paths:
+      - .github/workflows/sportive-demo.yml
+      - deploy/showcase/sportive.mjs
+permissions:
+  contents: read
+concurrency:
+  group: demo-hosting-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy verified Sportive release to its newly created website
+        env:
+          HOSTINGER_API_TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+        run: |
+          test -n "$HOSTINGER_API_TOKEN"
+          node deploy/showcase/sportive.mjs
