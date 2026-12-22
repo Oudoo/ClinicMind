@@ -12,11 +12,13 @@ try{
   const builds=rows(out)
   const ssl=await api.call('hosting_ssl_status',target)
   console.log('STAGE inventory',domain,'TLS',ssl.status,'builds',builds.length,builds[0]?.state)
-  if(builds[0]?.state==='failed'){
-    const answer=await api.call('hosting_get-deployment',{domain,buildUuid:builds[0].uuid,fromLine:0})
-    const t=JSON.stringify(answer.logs??'')
-    const hints=t.match(/(?:P[12]\d\d\d|EACCES|ENOMEM|EPERM|EAGAIN|ETIMEDOUT|ERESOLVE|MODULE_NOT_FOUND|Cannot find module|Missing script|SyntaxError|database connection|Unknown database|PrismaClientInitializationError|Invalid deployment configuration|Cannot find name|Type error|demo database|demo authentication|session secret|module not found|ERROR 1\d\d\d|out of memory|permission denied|cannot fetch|invalid argument|EHOSTUNREACH|npm error [a-z]+|Failed to compile)/ig)
-    console.log('PROBLEM build hints',[...new Set(hints??[])].slice(0,14).join(','))
+  const raw=JSON.stringify(await api.call("hosting_nodejs_runtime-logs",{...target,period:"1h",levels:["ERROR","WARN"]}))
+  const hints=raw.match(/(?:hosted_demo_[a-z_]+|SQLITE_[A-Z_]+|EACCES|ETIMEDOUT|EADDRINUSE|EPIPE|ENOSPC|ERR_HTTP_HEADERS_SENT|ENOMEM|ERR_SQLITE_ERROR|EPERM|TypeError|ReferenceError|RangeError|session store|PrismaClientInitializationError|Segmentation fault|Too many requests|out of memory|permission denied|Database is locked|database is busy|cannot find module|SyntaxError|too many connections|container|ECONNRESET|Passenger|SIGTERM|signal 9|killed|worker failed)/ig)
+  console.log('RESULT runtime',domain,'matched issues',hints?.length??0,[...new Set(hints??[])].slice(0,12).join(','))
+  if(domain.startsWith("fit-")){
+   const hash=(await import('node:crypto')).createHash('sha256').update(JSON.stringify(builds.map(b=>b.uuid))).digest("hex")
+   console.log("STAGE demo deployment fingerprint",hash)
   }
+
  }
 }catch(e){console.log("FAIL inventory",e.message.match(/\b[45]\d\d\b/)?.[0]??"unavailable");process.exitCode=1}finally{api.stop()}
