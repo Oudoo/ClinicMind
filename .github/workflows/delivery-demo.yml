@@ -1,4 +1,4 @@
-name: Publish private Dawak package to the approved new demo site
+name: Update the dedicated Egypt demo for concurrent requests
 on:
   push:
     branches: ['demo/hostinger-showcase']

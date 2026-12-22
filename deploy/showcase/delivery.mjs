@@ -1,4 +1,4 @@
-// This workflow is restricted to the newly provisioned, empty demonstration website.
+// This workflow is restricted to the newly provisioned Dawak demonstration website.
 import { HostingerApi } from './hosting-client.mjs'
 import { createHash,randomBytes } from 'node:crypto'
 import { writeFile,unlink } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 const app='dawak'
 const sport=app==='sportive'
 const domain='fit-cyan-badger-03.hostingersite.com'
-const sourceDigest='40dcc783eb8adb8bae29f9e53cb0a05721aa2045d03bf012197812ae4f6571ac', siteDigest='70357e0a595dd9e3d854cbc354e2409ef76482a303c6439ab4ff8899ba3fb7ee'
+const sourceDigest='0405f699f76b50233c278ceeb62d0aa3cba09a6cf16885a350d8c5c2d6938018', siteDigest='70357e0a595dd9e3d854cbc354e2409ef76482a303c6439ab4ff8899ba3fb7ee'
 const client=new HostingerApi()
 const hash=x=>createHash('sha256').update(x).digest('hex')
 const mark=s=>hash([s.username,s.order_id,s.domain,s.root_directory,s.created_at].join('|'))
@@ -27,7 +27,11 @@ async function verifyHealth(target){
     const result=await fetch('https://'+domain+'/api/health',{redirect:'error',signal:AbortSignal.timeout(12000)})
     last=result.status
     const v=await result.json()
-    if(result.ok&&(sport?v.ok===true&&v.database==='up':v.status==='ok'&&v.edition==='dawak-egypt'&&v.database?.reachable===true)){
+    if(result.ok&&(sport?v.ok===true&&v.database==='up':v.status==='ok'&&v.database?.reachable===true)){
+      const brand=await fetch('https://'+domain+'/api/branding',{redirect:'error',signal:AbortSignal.timeout(12000)})
+      if(!brand.ok||(await brand.json()).currency!=='EGP')continue
+      const entry=await fetch('https://'+domain+'/index.html',{redirect:'error',signal:AbortSignal.timeout(12000)})
+      if(!entry.ok||!(await entry.text()).includes('/js/app.js'))continue
       console.log('RESULT health verified',domain)
       return
     }
@@ -46,7 +50,7 @@ async function upload(file,target){
  console.log('STAGE accepted build',domain)
  let built=false
  for(let i=0;i<120;i++){
-   await sleep(15000)
+   await sleep(9000)
    const row=await call('hosting_nodejs_build',{...target,uuid})
    check(row.uuid===uuid,'unexpected build')
    if(row.state==='completed'){built=true;break}
@@ -71,9 +75,12 @@ async function main(){
  check(site.root_directory.startsWith('/home/'+username+'/') && site.root_directory.includes('public_html')&&!site.root_directory.includes('..'),'unexpected site root')
  check(!all.some(s=>s.username===username&&s.domain!==domain&&(s.root_directory===site.root_directory||s.root_directory?.startsWith(site.root_directory+'/'))),'shared directory')
  const builds=async()=>rows(await call('hosting_nodejs_list-builds',{...target,per_page:10}))
- check((await builds()).length===0,'previous build found')
+ const previous=await builds()
+ const digest=versions=>hash(JSON.stringify(versions.map(b=>b.uuid)))
+ check(previous.length===2&&previous[0].state==='completed'&&digest(previous)==='5c30170db1f0dd3fa084911be37f84ac123f2a03124051a0d3ddefb5b5051fc5','unexpected demo version')
 
- check((await variables(target)).size===0,'site already configured')
+ const existing=await variables(target)
+ check(existing.size===6&&['NODE_ENV','DEMO_MODE','SESSION_SECRET','DATA_DIR','PUBLIC_BASE_URL','TRUST_PROXY_HOPS'].every(k=>existing.has(k)),'unexpected demo settings')
  const reader=randomBytes(48).toString('base64url')
  await writeSettings(target,{NODE_ENV:'production',DEMO_TRANSFER_READ:reader})
  const boot=await upload(path.resolve('deploy/showcase/ingress'),target)
@@ -93,7 +100,7 @@ async function main(){
  check(payload&&hash(payload)===sourceDigest,'private upload missing or mismatched')
  console.log('STAGE verified pinned app release')
  const history=await builds()
- check(history.length===1&&history[0].uuid===boot,'unexpected build history')
+ check(history.length===3&&history[0].uuid===boot&&digest(history.slice(1))===digest(previous),'unexpected build history')
  const keys=await variables(target)
  check(keys.size===2&&keys.has('NODE_ENV')&&keys.has('DEMO_TRANSFER_READ'),'settings changed')
  const env={NODE_ENV:'production',DEMO_MODE:'true',SESSION_SECRET:randomBytes(48).toString('base64url'),DATA_DIR:'/home/'+username+'/dawak-egypt-demo-data/'+domain,PUBLIC_BASE_URL:'https://'+domain,TRUST_PROXY_HOPS:'1'}
