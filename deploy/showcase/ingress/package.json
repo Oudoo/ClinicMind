@@ -1,0 +1,1 @@
+{"name": "private-demo-delivery", "version": "1.0.0", "private": true, "scripts": {"start": "node server.js"}, "main": "server.js", "engines": {"node": "24.x"}}
